@@ -191,13 +191,20 @@ def start_session(req: web.Request, resp: web.Response):
 
 
 def same_origin(req: web.Request) -> bool:
-    """Block cross-site form posts (on top of SameSite cookies)."""
-    host = req.headers.get("X-Forwarded-Host") or req.host
+    """Block cross-site form posts (on top of SameSite cookies).
+
+    Modern browsers say where a request came from in Sec-Fetch-Site; that is checked first.
+    Older ones fall back to comparing the Origin / Referer host with this site's host.
+    """
+    site = req.headers.get("Sec-Fetch-Site", "").lower()
+    if site:
+        return site in ("same-origin", "none")
     src = req.headers.get("Origin") or req.headers.get("Referer") or ""
     if not src or src == "null":
         return False
     from urllib.parse import urlparse
-    return urlparse(src).netloc == host
+    hosts = {req.host, req.headers.get("Host", ""), req.headers.get("X-Forwarded-Host", "")}
+    return urlparse(src).netloc in {h for h in hosts if h}
 
 
 @web.middleware
@@ -208,7 +215,7 @@ async def security_headers(req: web.Request, handler):
         resp = ex
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
-    resp.headers["Referrer-Policy"] = "no-referrer"
+    resp.headers["Referrer-Policy"] = "same-origin"
     resp.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self'; style-src 'self'; "
                                                "img-src 'self' data:; form-action 'self'; frame-ancestors 'none'")
     resp.headers["Cache-Control"] = "no-store"
