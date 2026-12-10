@@ -1,0 +1,13 @@
+openpyxl>=3.1
+python-docx>=1.1
+pypdf>=4.0
+# Terminal app
+rich>=13.0
+questionary>=2.0
+keyring>=24.0
+# Telegram bot + web panel
+python-telegram-bot>=21.6
+aiohttp>=3.9
+cryptography>=42.0
+# Only needed for "Sign in with Google" in the terminal app
+google-auth-oauthlib>=1.2

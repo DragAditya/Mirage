@@ -1,0 +1,30 @@
+Subject: Responsible security research for your company
+
+Hi Security Team,
+
+I'm Aditya Wagh, an independent security researcher focused on Web Application and API Security. I have responsibly reported valid security vulnerabilities to various organizations through bug bounty platforms and coordinated disclosure channels.
+
+I noticed that your company does not appear to have a public Bug Bounty or Vulnerability Disclosure Program. I'd like to explore the possibility of contributing to your security efforts through responsible security research.
+
+I'd be happy to assess your assets under a clearly defined scope and rules of engagement approved by your team beforehand.
+
+A lightweight collaboration could include:
+
+Defined Scope: Clearly identified domains, applications, and APIs that are in or out of scope.
+
+Safe Harbor: Written authorization and protection for good-faith security research conducted within the agreed scope.
+
+Recognition or Rewards: A reward structure of your choosing, whether a private bounty, public recognition, or acknowledgment.
+
+Reporting & Triage: A designated point of contact for submitting findings and coordinating remediation.
+
+Please note that I will not perform any security testing without prior written authorization from your organization.
+
+If launching a full program is not feasible at the moment, alternatives such as a private invitation through platforms like HackerOne or Bugcrowd, or a simple security.txt file with a vulnerability disclosure policy, would also be suitable.
+
+Would your team be open to a brief discussion about this possibility? If you're not the right contact, I'd appreciate it if you could forward this message to your Security or Engineering team.
+
+Thank you for your time and consideration.
+
+Best regards,
+Aditya Wagh - Independent Security Researcher

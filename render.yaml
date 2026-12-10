@@ -1,0 +1,29 @@
+# Render Blueprint: Render > New > Blueprint > pick your GitHub repo.
+services:
+  # FREE: web service. Gmail SMTP is blocked on Render's free plan, so add a Brevo API account in the bot.
+  # Free services lose their files when they sleep, so fill in the optional variables below
+  # to keep the token, password and owner across restarts.
+  - type: web
+    name: mirage
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: FREE_PLAN
+        value: "1"
+      - key: TELEGRAM_BOT_TOKEN     # optional: otherwise enter it on the web panel
+        sync: false
+      - key: PANEL_PASSWORD         # optional: otherwise set it on the web panel
+        sync: false
+      - key: ALLOWED_USER_IDS       # optional: otherwise pair with /start CODE
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: BREVO_API_KEY          # optional: sending account
+        sync: false
+      - key: FROM_EMAIL
+        sync: false

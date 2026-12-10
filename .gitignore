@@ -1,0 +1,5 @@
+.env
+sent_log.csv
+emails_found.csv
+data/
+__pycache__/
