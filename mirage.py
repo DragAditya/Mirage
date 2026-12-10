@@ -457,6 +457,143 @@ class HttpApiSender:
         pass
 
 
+# --------------------------------------------------------------------------
+# Gmail API (Sign in with Google): sends over HTTPS, no password, free
+# --------------------------------------------------------------------------
+
+GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+GMAIL_SCOPES = "openid email https://www.googleapis.com/auth/gmail.send"
+GOOGLE_REDIRECT = "http://localhost:1"  # "Desktop app" clients may use any localhost port
+
+
+def _post_form(url: str, data: dict) -> dict:
+    import json as _json
+    import urllib.parse as _up
+    import urllib.request as _ur
+    import urllib.error as _ue
+    req = _ur.Request(url, data=_up.urlencode(data).encode(), method="POST",
+                      headers={"Content-Type": "application/x-www-form-urlencoded"})
+    try:
+        with _ur.urlopen(req, timeout=30, context=ssl.create_default_context()) as r:
+            return _json.loads(r.read())
+    except _ue.HTTPError as ex:
+        body = ex.read().decode(errors="replace")
+        try:
+            err = _json.loads(body)
+        except Exception:
+            err = {"error": body[:200]}
+        err["_status"] = ex.code
+        return err
+
+
+def _email_from_id_token(id_token: str) -> str:
+    import base64 as _b
+    import json as _json
+    try:
+        part = id_token.split(".")[1]
+        return _json.loads(_b.urlsafe_b64decode(part + "=" * (-len(part) % 4))).get("email", "")
+    except Exception:
+        return ""
+
+
+def google_auth_link(client_id: str) -> tuple[str, str, str]:
+    """Returns (url, state, code_verifier) for 'Sign in with Google' with PKCE."""
+    import base64 as _b
+    import hashlib as _h
+    import secrets as _s
+    import urllib.parse as _up
+    state = _s.token_urlsafe(16)
+    verifier = _s.token_urlsafe(48)
+    challenge = _b.urlsafe_b64encode(_h.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    q = {"client_id": client_id, "redirect_uri": GOOGLE_REDIRECT, "response_type": "code", "scope": GMAIL_SCOPES,
+         "access_type": "offline", "prompt": "consent", "state": state,
+         "code_challenge": challenge, "code_challenge_method": "S256"}
+    return f"{GOOGLE_AUTH}?{_up.urlencode(q)}", state, verifier
+
+
+def google_exchange(pasted: str, client_id: str, client_secret: str, state: str, verifier: str) -> dict:
+    """Turn the address Google redirected to (or just the code) into tokens.
+    Returns {"refresh_token", "email"} or raises ValueError with a readable reason."""
+    import urllib.parse as _up
+    pasted = pasted.strip()
+    code = pasted
+    if "code=" in pasted:
+        q = _up.parse_qs(_up.urlparse(pasted).query or pasted.split("?", 1)[-1])
+        if q.get("error"):
+            raise ValueError(f"Google said: {q['error'][0]}")
+        if q.get("state", [state])[0] != state:
+            raise ValueError("That link is from an older sign-in. Tap the newest Sign in button and try again.")
+        code = q.get("code", [""])[0]
+    if not code or " " in code:
+        raise ValueError("Paste the whole address from the browser's address bar after you tap Allow.")
+    r = _post_form(GOOGLE_TOKEN, {"code": code, "client_id": client_id, "client_secret": client_secret,
+                                  "redirect_uri": GOOGLE_REDIRECT, "grant_type": "authorization_code",
+                                  "code_verifier": verifier})
+    if "refresh_token" not in r:
+        why = r.get("error_description") or r.get("error") or "no refresh token"
+        raise ValueError(f"Google didn't finish the sign-in ({why}). Tap Sign in again.")
+    return {"refresh_token": r["refresh_token"], "email": _email_from_id_token(r.get("id_token", ""))}
+
+
+class GmailApiSender:
+    """Sends through the Gmail API with a Google sign-in (OAuth refresh token)."""
+
+    def __init__(self, refresh_token: str, client_id: str, client_secret: str,
+                 from_email: str = "", from_name: str = "", reply_to: str = ""):
+        self.refresh_token, self.client_id, self.client_secret = refresh_token, client_id, client_secret
+        self.from_email, self.from_name, self.reply_to = from_email, from_name, reply_to
+        self._token, self._expires = "", 0.0
+
+    def _access_token(self) -> str:
+        if self._token and time.time() < self._expires - 60:
+            return self._token
+        r = _post_form(GOOGLE_TOKEN, {"refresh_token": self.refresh_token, "client_id": self.client_id,
+                                      "client_secret": self.client_secret, "grant_type": "refresh_token"})
+        if "access_token" not in r:
+            why = r.get("error_description") or r.get("error") or "unknown"
+            raise smtplib.SMTPAuthenticationError(
+                401, f"Google sign-in expired or was removed ({why}). Sign in with Google again.".encode())
+        self._token, self._expires = r["access_token"], time.time() + int(r.get("expires_in", 3600))
+        if not self.from_email:
+            self.from_email = _email_from_id_token(r.get("id_token", ""))
+        return self._token
+
+    def connect(self):
+        self._access_token()
+
+    def send(self, msg: EmailMessage):
+        import base64 as _b
+        import json as _json
+        import urllib.request as _ur
+        import urllib.error as _ue
+        raw = _b.urlsafe_b64encode(msg.as_bytes()).decode()
+        for attempt in range(2):
+            req = _ur.Request("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+                              data=_json.dumps({"raw": raw}).encode(), method="POST",
+                              headers={"Authorization": f"Bearer {self._access_token()}",
+                                       "Content-Type": "application/json"})
+            try:
+                with _ur.urlopen(req, timeout=30, context=ssl.create_default_context()):
+                    return
+            except _ue.HTTPError as ex:
+                body = ex.read().decode(errors="replace")[:300]
+                if ex.code == 401 and attempt == 0:
+                    self._token = ""  # stale token: refresh once
+                    continue
+                if ex.code == 403 and ("has not been used" in body or "is disabled" in body):
+                    raise RuntimeError("The Gmail API is turned off in your Google Cloud project. "
+                                       "Open APIs & Services > Library > Gmail API > Enable.")
+                if ex.code in (401, 403):
+                    raise smtplib.SMTPAuthenticationError(ex.code, body.encode())
+                if ex.code == 400 and "invalid to header" in body.lower():
+                    raise smtplib.SMTPRecipientsRefused({"?": (400, body.encode())})
+                raise RuntimeError(f"Gmail API error {ex.code}: {body}")
+
+    def close(self):
+        pass
+
+
 LOG_FIELDS = ["time", "email", "company", "subject", "status", "detail"]
 
 

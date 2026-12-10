@@ -190,7 +190,13 @@ class Store:
         """An account defined by environment variables (recommended on servers)."""
         e = os.environ
         acc = None
-        if e.get("BREVO_API_KEY") or e.get("SENDGRID_API_KEY"):
+        if e.get("GOOGLE_REFRESH_TOKEN") and e.get("GOOGLE_CLIENT_ID") and e.get("GOOGLE_CLIENT_SECRET"):
+            sender = mm.clean_email(e.get("FROM_EMAIL", "")) or ""
+            acc = {"id": "env", "kind": "gmail", "provider": "Google", "from_email": sender, "user": sender}
+            self.secrets["env"] = json.dumps({"refresh_token": e["GOOGLE_REFRESH_TOKEN"],
+                                              "client_id": e["GOOGLE_CLIENT_ID"],
+                                              "client_secret": e["GOOGLE_CLIENT_SECRET"]})
+        elif e.get("BREVO_API_KEY") or e.get("SENDGRID_API_KEY"):
             api = "brevo" if e.get("BREVO_API_KEY") else "sendgrid"
             sender = e.get("FROM_EMAIL", "")
             if mm.clean_email(sender):
@@ -250,6 +256,11 @@ STORE = Store()
 
 def make_sender(acc: dict):
     secret = STORE.secrets.get(acc["id"], "")
+    if acc["kind"] == "gmail":
+        g = json.loads(secret or "{}")
+        s = mm.GmailApiSender(g.get("refresh_token", ""), g.get("client_id", ""), g.get("client_secret", ""),
+                              acc.get("from_email", ""), acc.get("from_name", ""), acc.get("reply_to", ""))
+        return s
     if acc["kind"] == "api":
         return mm.HttpApiSender(acc["api"], secret, acc["from_email"], acc.get("from_name", ""),
                                 acc.get("reply_to", ""))
@@ -268,6 +279,8 @@ def check_account(acc: dict) -> str | None:
         s.connect()
         return None
     except smtplib.SMTPAuthenticationError:
+        if acc["kind"] == "gmail":
+            return "Google sign-in expired or was removed. Sign in with Google again."
         return "Login rejected. Check the app password / API key."
     except smtplib.SMTPServerDisconnected:
         return "The server closed the connection while signing in (often a wrong password)."
@@ -284,7 +297,7 @@ def check_account(acc: dict) -> str | None:
 
 
 def acc_label(a: dict) -> str:
-    how = "API" if a["kind"] == "api" else "SMTP"
+    how = {"api": "API", "gmail": "Google sign-in"}.get(a["kind"], "SMTP")
     return f"{a.get('from_email') or a.get('user')} · {a.get('provider', '')} ({how})" + (" · env" if a.get("env") else "")
 
 
@@ -433,8 +446,10 @@ async def account_actions(update: Update, ctx, aid: str):
 
 async def add_account_menu(update: Update, ctx):
     await say(update, "<b>Add an account</b>\nHow do you want to send?\n\n"
-                      "<i>On Render's free plan only the API options work (SMTP ports are blocked there).</i>",
-              kb([("Gmail", "accnew:smtp:gmail"), ("Outlook", "accnew:smtp:outlook")],
+                      "🔐 <b>Sign in with Google</b> works everywhere, including Render's free plan, with no password.\n"
+                      "<i>The Gmail / Outlook / Yahoo password options use SMTP, which Render's free plan blocks.</i>",
+              kb([("🔐 Sign in with Google (Gmail)", "accnew:google")],
+                 [("Gmail (app password)", "accnew:smtp:gmail"), ("Outlook", "accnew:smtp:outlook")],
                  [("Yahoo", "accnew:smtp:yahoo"), ("Zoho", "accnew:smtp:zoho")],
                  [("Custom SMTP server", "accnew:smtp:custom")],
                  [("☁️ Brevo API", "accnew:api:brevo"), ("☁️ SendGrid API", "accnew:api:sendgrid")],
@@ -519,6 +534,147 @@ async def wizard_input(update: Update, ctx, text: str):
         return
     w["steps"].pop(0)
     await ask_wizard_step(update, ctx)
+
+
+# ---- Sign in with Google (Gmail API over HTTPS) ----
+
+GOOGLE_SETUP = (
+    "<b>🔐 Sign in with Google: one-time setup (about 10 min, free)</b>\n"
+    "Google needs to know which app is asking. You make that app once in Google Cloud:\n\n"
+    "1. Open <a href=\"https://console.cloud.google.com/projectcreate\">console.cloud.google.com</a> and create "
+    "a project called <code>Mirage</code>.\n"
+    "2. Turn on the <a href=\"https://console.cloud.google.com/apis/library/gmail.googleapis.com\">Gmail API</a> "
+    "(tap <b>Enable</b>).\n"
+    "3. Open <a href=\"https://console.cloud.google.com/auth/overview\">Google Auth Platform</a> → <b>Get started</b>: "
+    "app name <code>Mirage</code>, your Gmail as support email, audience <b>External</b>.\n"
+    "4. <b>Audience</b> → <b>Test users</b> → add your own Gmail.\n"
+    "5. <b>Clients</b> → <b>Create client</b> → type <b>Desktop app</b> → Create → <b>Download JSON</b>.\n\n"
+    "📎 Now send me that JSON file here (or paste the Client ID and Client secret, separated by a space)."
+)
+
+
+def google_client() -> tuple[str, str] | None:
+    if os.environ.get("GOOGLE_CLIENT_ID") and os.environ.get("GOOGLE_CLIENT_SECRET"):
+        return os.environ["GOOGLE_CLIENT_ID"], os.environ["GOOGLE_CLIENT_SECRET"]
+    raw = STORE.secrets.get("google_client")
+    if raw:
+        c = json.loads(raw)
+        return c["client_id"], c["client_secret"]
+    return None
+
+
+def parse_google_client(text: str) -> tuple[str, str] | None:
+    text = text.strip()
+    try:
+        data = json.loads(text)
+        c = data.get("installed") or data.get("web") or data
+        if c.get("client_id") and c.get("client_secret"):
+            return c["client_id"], c["client_secret"]
+    except Exception:
+        pass
+    parts = text.split()
+    if len(parts) == 2 and parts[0].endswith(".apps.googleusercontent.com"):
+        return parts[0], parts[1]
+    return None
+
+
+async def start_google(update: Update, ctx):
+    c = google_client()
+    if not c:
+        ctx.user_data["await"] = "gclient"
+        return await say(update, GOOGLE_SETUP, kb([("✖ Cancel", "accounts")]), edit=bool(update.callback_query))
+    url, state, verifier = mm.google_auth_link(c[0])
+    ctx.user_data["google"] = {"state": state, "verifier": verifier}
+    ctx.user_data["await"] = "gcode"
+    await say(update,
+              "<b>🔐 Sign in with Google</b>\n"
+              "1. Tap <b>Sign in</b> below and choose your Gmail.\n"
+              "2. If Google says the app isn't verified, tap <b>Continue</b> (it's your own app).\n"
+              "3. Tap <b>Allow</b>.\n"
+              "4. Your browser then shows <i>\"This site can't be reached\"</i>. That's expected: "
+              "<b>copy the whole address</b> from the address bar (it starts with <code>http://localhost</code>) "
+              "and paste it here.",
+              Kb([[Btn("🔐 Sign in with Google", url=url)], [Btn("✖ Cancel", callback_data="accounts")]]),
+              edit=bool(update.callback_query))
+
+
+async def google_got_client(update: Update, ctx, text: str):
+    c = parse_google_client(text)
+    if not c:
+        return await say(update, "That doesn't look like the Google client file. Send the downloaded JSON file, "
+                                 "or paste the Client ID and Client secret separated by a space.",
+                         kb([("✖ Cancel", "accounts")]))
+    if update.message and update.message.text:
+        try:
+            await update.message.delete()
+        except Exception:
+            pass
+    STORE.secrets["google_client"] = json.dumps({"client_id": c[0], "client_secret": c[1]})
+    STORE.save()
+    await say(update, "✅ Google app saved.")
+    await start_google(update, ctx)
+
+
+async def google_got_code(update: Update, ctx, text: str):
+    g = ctx.user_data.get("google")
+    c = google_client()
+    if not g or not c:
+        return await start_google(update, ctx)
+    try:
+        await update.message.delete()  # the address contains a one-time code
+    except Exception:
+        pass
+    note = await say(update, "⏳ Finishing sign-in with Google...")
+    try:
+        res = await asyncio.to_thread(mm.google_exchange, text, c[0], c[1], g["state"], g["verifier"])
+    except ValueError as ex:
+        return await note.edit_text(f"❌ {esc(ex)}", parse_mode=ParseMode.HTML,
+                                    reply_markup=kb([("🔐 Try again", "accnew:google")], [("✖ Cancel", "accounts")]))
+    email = res["email"] or ""
+    acc = {"id": f"gmail:{email or 'google'}", "kind": "gmail", "provider": "Google", "from_email": email,
+           "user": email, "from_name": DEFAULT_NAME, "reply_to": ""}
+    secret = json.dumps({"refresh_token": res["refresh_token"], "client_id": c[0], "client_secret": c[1]})
+    STORE.secrets[acc["id"]] = secret
+    err = await asyncio.to_thread(check_account, acc)
+    if err:
+        STORE.secrets.pop(acc["id"], None)
+        return await note.edit_text(f"❌ {esc(err)}", parse_mode=ParseMode.HTML, reply_markup=MAIN_KB)
+    STORE.add(acc, secret)
+    ctx.user_data.pop("google", None)
+    ctx.user_data.pop("await", None)
+    rows = [[("📧 Send a test mail now", "new")]]
+    extra = ""
+    if FREE_PLAN or public_url():
+        extra = ("\n\n⚠️ Some free hosts (like Render's free plan) forget this when they restart. "
+                 "Tap below to get 4 values to paste into your host's environment settings, so it never forgets.")
+        rows.insert(0, [("🔑 Show values for my host", "genv")])
+    rows.append([("⬅️ Menu", "menu")])
+    await note.edit_text(f"✅ Signed in with Google as <b>{esc(email or 'your Gmail')}</b>. "
+                         f"Emails now go out through Gmail over HTTPS.{extra}",
+                         parse_mode=ParseMode.HTML, reply_markup=kb(*rows))
+
+
+async def google_env_values(update: Update, ctx):
+    acc = STORE.active
+    if not acc or acc["kind"] != "gmail":
+        return await say(update, "Sign in with Google first.", MAIN_KB)
+    g = json.loads(STORE.secrets.get(acc["id"], "{}"))
+    text = ("<b>Add these in your host's Environment settings</b> (Render: your service → Environment). "
+            "This message deletes itself in 2 minutes.\n\n"
+            f"<code>GOOGLE_CLIENT_ID</code>\n<tg-spoiler>{esc(g.get('client_id', ''))}</tg-spoiler>\n\n"
+            f"<code>GOOGLE_CLIENT_SECRET</code>\n<tg-spoiler>{esc(g.get('client_secret', ''))}</tg-spoiler>\n\n"
+            f"<code>GOOGLE_REFRESH_TOKEN</code>\n<tg-spoiler>{esc(g.get('refresh_token', ''))}</tg-spoiler>\n\n"
+            f"<code>FROM_EMAIL</code>\n{esc(acc.get('from_email', ''))}\n\n"
+            "Keep these private: together they can send email as you.")
+    msg = await update.effective_chat.send_message(text, parse_mode=ParseMode.HTML)
+
+    async def later():
+        await asyncio.sleep(120)
+        try:
+            await msg.delete()
+        except Exception:
+            pass
+    asyncio.get_running_loop().create_task(later())  # not tracked, so it never delays a shutdown
 
 
 # ---- Settings ----
@@ -855,6 +1011,10 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return await _accounts(update, ctx)
     if data == "accadd":
         return await add_account_menu(update, ctx)
+    if data == "accnew:google":
+        return await start_google(update, ctx)
+    if data == "genv":
+        return await google_env_values(update, ctx)
     if data.startswith("accnew:"):
         _, kind, preset = data.split(":")
         return await start_account_wizard(update, ctx, kind, preset)
@@ -1007,6 +1167,10 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     waiting = ctx.user_data.get("await")
     if waiting == "wizard":
         return await wizard_input(update, ctx, text)
+    if waiting == "gclient":
+        return await google_got_client(update, ctx, text)
+    if waiting == "gcode":
+        return await google_got_code(update, ctx, text)
     if waiting == "contacts":
         return await got_contacts(update, ctx, parse_pasted(text))
     if waiting == "exclude":
@@ -1065,6 +1229,16 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     suffix = Path(doc.file_name or "").suffix.lower()
     if doc.file_size and doc.file_size > MAX_UPLOAD:
         return await say(update, "That file is over 20 MB, which Telegram won't let bots download.")
+    if waiting == "gclient":
+        if suffix != ".json" or (doc.file_size or 0) > 100_000:
+            return await say(update, "Send the JSON file you downloaded from Google Cloud.")
+        f = await doc.get_file()
+        data = bytes(await f.download_as_bytearray()).decode("utf-8", errors="replace")
+        try:
+            await update.message.delete()
+        except Exception:
+            pass
+        return await google_got_client(update, ctx, data)
     if waiting not in ("contacts", "template", "importlog"):
         if suffix in mm.READERS and STORE.active:  # a file sent from the menu starts a campaign
             ctx.user_data["draft"] = {}

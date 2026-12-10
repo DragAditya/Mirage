@@ -46,7 +46,7 @@ Manus gives you an always-on Ubuntu machine. Paste this to Manus, with your toke
 > If systemd isn't available, keep `python3 /opt/mirage/app.py --server` running with a process manager such as supervisor or pm2, restarting on failure and on boot.
 > Then run `python3 /opt/mirage/app.py --pair-code` and tell me the line it prints.
 
-Send the printed `/start 123456` to your bot and you're done. If Gmail won't connect from there, add a Brevo account in the bot (see below).
+Send the printed `/start 123456` to your bot and you're done. If a Gmail app password won't connect from there, use **Sign in with Google** in the bot (see below).
 
 ### One-click hosts
 The buttons at the top deploy to Render or Koyeb. Any host that runs Python or Docker works (Railway, Fly.io, a VPS): the start command is `python app.py --server`.
@@ -63,7 +63,7 @@ With a public https address Mirage uses a Telegram webhook, so hosts that sleep 
 
 | Check | Why |
 | --- | --- |
-| **Are email ports open?** | Many free hosts, Render's free plan included, block SMTP ports 465 and 587. Gmail won't connect there. Add a **Brevo** account in the bot instead: it sends over HTTPS, and its free plan allows 300 emails a day. |
+| **Are email ports open?** | Many free hosts, Render's free plan included, block SMTP ports 465 and 587, so Gmail app passwords can't connect. Use **Sign in with Google** in the bot instead: it sends through the Gmail API over HTTPS, free. |
 | **Does it sleep?** | Render's free plan sleeps after 15 minutes with no visitors. A long campaign can stop half-way. Keep campaigns short or use a paid, always-on plan. |
 | **Are files kept?** | Some free hosts wipe files on restart, and with them your token, password, pairing and log. Set the environment variables below to keep your setup. Mirage also sends you the log after every campaign, and you can import it back. |
 
@@ -79,7 +79,8 @@ You don't need any of these. Use them on hosts that wipe files, or to skip the s
 | `PANEL_PASSWORD` | Dashboard password |
 | `ALLOWED_USER_IDS` | Your Telegram user ID (get it from @userinfobot), so you don't need to pair |
 | `SECRET_KEY` | Encrypts logins you add in Telegram. Set any long random text and don't change it |
-| `BREVO_API_KEY` + `FROM_EMAIL` | A ready-made sending account |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `FROM_EMAIL` | Your Google sign-in, so free hosts that wipe files never forget it. The bot gives you these values after you sign in |
+| `BREVO_API_KEY` or `SENDGRID_API_KEY` + `FROM_EMAIL` | A sending account through Brevo or SendGrid |
 | `PUBLIC_URL` | Your app's https address, if the host doesn't provide it |
 | `DATA_DIR` | Where Mirage keeps its files (point it at a persistent disk) |
 
@@ -91,11 +92,12 @@ Server helpers: `python app.py --set-token TOKEN` saves the bot token, `python a
 
    | Option | You need | Works on free hosts |
    | --- | --- | --- |
+   | **Sign in with Google** | A free Google Cloud "app", made once in about 10 minutes (the bot walks you through it). No password | Yes |
    | Gmail, Outlook, Yahoo, Zoho, any SMTP | An [app password](https://myaccount.google.com/apppasswords) (not your normal password) | Often blocked |
    | Brevo API | A free [Brevo](https://www.brevo.com) account, a verified sender and an API key | Yes |
    | SendGrid API | An API key with Mail Send access | Yes |
 
-   The bot deletes the message with your password from the chat straight away, checks it works, then stores it encrypted.
+   The bot deletes any message with a password, key or sign-in code from the chat straight away, checks it works, then stores it encrypted.
 2. **New campaign.** Send a file (`.xlsx`, `.csv`, `.docx`, `.pdf`, `.txt`, `.html`) or paste lines like `Ambak, info@ambak.com, https://ambak.com`.
 3. **Review.** See who'll get it. Already-emailed people are marked and skipped. Leave anyone out if you want.
 4. **Email.** Use your saved template or send a new one.
@@ -103,6 +105,20 @@ Server helpers: `python app.py --set-token TOKEN` saves the bot token, `python a
 6. **Test**, then **Send.** A live card shows progress, sent and failed counts, and the countdown to the next email, with **Pause**, **Resume** and **Stop**.
 
 Commands: `/start` `/new` `/status` `/log` `/accounts` `/settings` `/cancel` `/help`
+
+### Sign in with Google: one-time setup
+
+Google only lets an app send from your Gmail if you create that app in Google Cloud. It's free and takes about 10 minutes, once.
+
+1. Create a project at [console.cloud.google.com](https://console.cloud.google.com/projectcreate), for example `Mirage`.
+2. Enable the [Gmail API](https://console.cloud.google.com/apis/library/gmail.googleapis.com).
+3. Open [Google Auth Platform](https://console.cloud.google.com/auth/overview) → **Get started**. Name `Mirage`, your Gmail as support email, audience **External**.
+4. **Audience → Test users** → add your Gmail.
+5. **Clients → Create client → Desktop app** → **Download JSON**.
+6. In the bot: **Accounts → Add → Sign in with Google**, send the JSON file, tap **Sign in**, choose your Gmail and tap **Allow**.
+7. Your browser then shows "This site can't be reached". That's expected. Copy the whole address (it starts with `http://localhost`) and paste it into the bot.
+
+Mirage asks only for permission to **send** email. It can't read your inbox. While the app is in Testing, Google signs you out after 7 days; tap **Publish app** under Audience to stop that.
 
 ## Writing the email
 
@@ -165,7 +181,9 @@ Email people you have a real reason to contact, keep the list small and personal
 | Problem | Fix |
 | --- | --- |
 | `Login rejected` with Gmail | Use a 16-character [App Password](https://myaccount.google.com/apppasswords), not your normal password. 2-Step Verification must be on. |
-| `Couldn't connect` on a server | The host blocks SMTP. Use a Brevo or SendGrid API account. |
+| `Couldn't connect` / `Network is unreachable` on a server | The host blocks SMTP. Use **Sign in with Google** in the bot. |
+| Google says "access blocked" or "app not verified" | Add your Gmail under Google Auth Platform → Audience → Test users. On the warning screen tap Continue: it's your own app |
+| Google sign-in stops working after a week | Apps left in "Testing" are signed out after 7 days. Sign in again, or in Google Auth Platform → Audience tap **Publish app** |
 | The bot doesn't reply | Check that Mirage is running, and that only one copy runs for this bot. On a free host it may be waking up: wait a minute. Every message the bot receives is written to `data/mirage.log` (or the server log). |
 | "This bot is private" | You're not paired. Send `/start CODE` with the code from the log or dashboard, or set `ALLOWED_USER_IDS`. |
 | Emails land in spam | Send fewer, more personal emails. Use your real name. With Brevo or SendGrid, verify your domain. |

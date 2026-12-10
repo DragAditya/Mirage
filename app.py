@@ -131,7 +131,7 @@ API_KEY_SERVICES = {
 
 GOOGLE_SCOPES = ["https://mail.google.com/", "openid", "https://www.googleapis.com/auth/userinfo.email"]
 METHOD_LABEL = {"password": "App password", "apikey": "API key (SMTP)", "httpapi": "API key (HTTPS)",
-                "google": "Google sign-in", "env": ".env file"}
+                "google": "Google sign-in", "gmailapi": "Google sign-in (Gmail API)", "env": ".env file"}
 
 
 def _keyring():
@@ -167,6 +167,11 @@ class Account:
     def sender(self) -> mm.Sender:
         if self.method == "google":
             return GoogleSender(self)
+        if self.method == "gmailapi":
+            g = json.loads(self.secret or "{}")
+            c = self.smtp_cfg()
+            return mm.GmailApiSender(g.get("refresh_token", ""), g.get("client_id", ""), g.get("client_secret", ""),
+                                     c["from_email"], c["from_name"], c["reply_to"])
         if self.method == "httpapi":
             c = self.smtp_cfg()
             return mm.HttpApiSender(self.data["api"], self.secret or "", c["from_email"], c["from_name"], c["reply_to"])
@@ -1043,12 +1048,20 @@ def telegram_menu():
 
 def sync_to_bot(acc: "Account | None"):
     """Make the terminal's active account the bot's active account too."""
-    if not acc or not acc.secret or acc.method == "google":
+    if not acc or not acc.secret:
         return
     import bot
     d = acc.data
     common = {"from_email": d.get("from_email") or d["user"], "user": d["user"], "from_name": d.get("from_name", ""),
               "reply_to": d.get("reply_to", ""), "provider": d.get("provider", ""), "id": f"term:{acc.id}"}
+    if acc.method in ("google", "gmailapi"):
+        g = json.loads(acc.secret)
+        b = {**common, "kind": "gmail"}
+        secret = json.dumps({k: g[k] for k in ("refresh_token", "client_id", "client_secret")})
+        cur = bot.STORE.active
+        if not (cur and cur["id"] == b["id"] and bot.STORE.secrets.get(b["id"]) == secret):
+            bot.STORE.add(b, secret)
+        return
     if acc.method == "httpapi":
         b = {**common, "kind": "api", "api": d["api"]}
     else:
@@ -1066,7 +1079,10 @@ def adopt_from_bot(accs: "Accounts"):
     if not b or b.get("env") or b["id"].startswith("term:"):
         return
     secret = bot.STORE.secrets.get(b["id"])
-    if b["kind"] == "api":
+    if b["kind"] == "gmail":
+        data = {"id": f"tg:{b['id']}", "method": "gmailapi", "provider": "Google",
+                "host": "gmail.googleapis.com", "port": 443}
+    elif b["kind"] == "api":
         data = {"id": f"tg:{b['id']}", "method": "httpapi", "api": b["api"], "provider": b.get("provider", ""),
                 "host": f"api.{b['api']}.com", "port": 443}
     else:

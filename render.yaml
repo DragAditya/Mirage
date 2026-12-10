@@ -1,6 +1,6 @@
 # Render Blueprint: Render > New > Blueprint > pick your GitHub repo.
 services:
-  # FREE: web service. Gmail SMTP is blocked on Render's free plan, so add a Brevo API account in the bot.
+  # FREE: web service. Gmail SMTP is blocked on Render's free plan: use Sign in with Google in the bot (Gmail API over HTTPS).
   # Free services lose their files when they sleep, so fill in the optional variables below
   # to keep the token, password and owner across restarts.
   - type: web
@@ -23,7 +23,13 @@ services:
         sync: false
       - key: SECRET_KEY
         generateValue: true
-      - key: BREVO_API_KEY          # optional: sending account
+      # Optional sending account. Easiest: leave these empty, then in the bot tap
+      # Accounts > Add > Sign in with Google, and tap "Show values for my host" to fill them.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_REFRESH_TOKEN
         sync: false
       - key: FROM_EMAIL
         sync: false
