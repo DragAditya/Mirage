@@ -4,8 +4,8 @@ Send personalised emails to a list of people, one at a time, from your phone, yo
 
 Give Mirage a spreadsheet, a Word file, a PDF or just a pasted list. It finds every email address, fills each person's details into your template (`Hi {Company} team`), lets you preview every email and send a test to yourself, and then sends them slowly, with live progress. Anyone you've already emailed is skipped, so nobody gets the same mail twice.
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/DragAditya/mirage)
-[![Deploy to Koyeb](https://www.koyeb.com/static/images/deploy/button.svg)](https://app.koyeb.com/deploy?type=git&repository=github.com/DragAditya/mirage&branch=main&name=mirage&builder=dockerfile&ports=8080;http;/)
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/DragAditya/Mirage)
+[![Deploy to Koyeb](https://www.koyeb.com/static/images/deploy/button.svg)](https://app.koyeb.com/deploy?type=git&repository=github.com/DragAditya/Mirage&branch=main&name=mirage&builder=dockerfile&ports=8080;http;/)
 
 ---
 
@@ -22,7 +22,7 @@ All three use the same engine, template and sent log.
 ## Quick start on your computer (Windows)
 
 1. Install [Python 3.10 or newer](https://www.python.org/downloads/). Tick **Add Python to PATH** during install.
-2. [Download this repo as a ZIP](https://github.com/DragAditya/mirage/archive/refs/heads/main.zip) and unzip it.
+2. [Download this repo as a ZIP](https://github.com/DragAditya/Mirage/archive/refs/heads/main.zip) and unzip it.
 3. Double-click **Start Mirage Bot.bat** for the Telegram bot, or **Start Mirage.bat** for the terminal app. The first run installs what it needs.
 
 On Mac or Linux:
