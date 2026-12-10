@@ -21,6 +21,7 @@ import time
 
 from aiohttp import web
 from telegram import Update
+from telegram.error import Conflict
 
 import bot
 
@@ -38,6 +39,8 @@ class BotRunner:
         self.username = ""
         self.mode = "stopped"
         self.error = ""
+        self.embedded = False      # True when running inside the terminal app (no printing)
+        self.panel_error = ""
         self.lock = asyncio.Lock()
 
     @staticmethod
@@ -68,7 +71,8 @@ class BotRunner:
                     self.mode = "webhook"
                 else:
                     await app.bot.delete_webhook(drop_pending_updates=True)
-                    await app.updater.start_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
+                    await app.updater.start_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES,
+                                                    error_callback=self._poll_error)
                     self.mode = "polling"
                 self.app, self.username, self.error = app, app.bot.username, ""
                 log.info("Bot @%s running (%s)", self.username, self.mode)
@@ -80,6 +84,14 @@ class BotRunner:
                     await app.shutdown()
                 except Exception:
                     pass
+
+    def _poll_error(self, ex):
+        if isinstance(ex, Conflict):
+            self.error = ("Another copy of this bot is running somewhere else (your PC or a server). "
+                          "Telegram splits messages between them, so stop one of them.")
+            log.error(self.error)
+        else:
+            log.warning("Polling error: %s", ex)
 
     async def _stop(self):
         app, self.app = self.app, None
@@ -433,7 +445,7 @@ async def h_token(req):
 async def h_owners_reset(req):
     bot.CONFIG["owners"] = []
     bot.save_config(bot.CONFIG)
-    bot.PAIR.update(code=f"{secrets.randbelow(10**6):06d}", fails=0)
+    bot.new_pair_code()
     announce()
     return dashboard(msg="Unpaired. Send the new code to the bot from your Telegram account.")
 
@@ -507,6 +519,8 @@ def make_app() -> web.Application:
 # --------------------------------------------------------------------------
 
 def announce():
+    if RUNNER.embedded:  # the terminal app shows codes on its own screen
+        return
     lines = []
     if not panel_ready():
         lines.append(f"Web panel setup code: {SETUP['code']}")
@@ -518,26 +532,34 @@ def announce():
         print(f"\n{bar}\n" + "\n".join(lines) + f"\n{bar}\n", flush=True)
 
 
-async def serve(port: int):
+async def serve(port: int, stop: asyncio.Event | None = None, embedded: bool = False):
+    """Run the web panel and the Telegram bot until `stop` is set (or Ctrl+C / SIGTERM)."""
+    RUNNER.embedded = embedded
     if not panel_ready() and os.environ.get("PANEL_PASSWORD", ""):
         set_password(os.environ["PANEL_PASSWORD"])
     runner = web.AppRunner(make_app(), access_log=None)
     await runner.setup()
-    await web.TCPSite(runner, "0.0.0.0", port).start()
+    try:
+        await web.TCPSite(runner, "0.0.0.0", port).start()
+        RUNNER.panel_error = ""
+    except OSError as ex:  # port busy: keep the bot running without the panel
+        RUNNER.panel_error = f"Web panel couldn't use port {port} ({ex.strerror or ex})."
+        log.warning(RUNNER.panel_error)
     url = bot.public_url() or f"http://localhost:{port}"
-    print(f"\nMirage is running.  Web panel: {url}", flush=True)
+    if not embedded:
+        print(f"\nMirage is running.  Web panel: {url}", flush=True)
     await RUNNER.start()
-    if not bot.get_token():
+    if not bot.get_token() and not embedded:
         print("No bot token yet: open the web panel to add it.", flush=True)
     announce()
     asyncio.get_running_loop().create_task(RUNNER.keep_alive())
 
-    stop = asyncio.Event()
+    stop = stop or asyncio.Event()
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
             asyncio.get_running_loop().add_signal_handler(sig, stop.set)
-        except (NotImplementedError, RuntimeError):
-            pass  # Windows: Ctrl+C raises KeyboardInterrupt instead
+        except (NotImplementedError, RuntimeError, ValueError):
+            pass  # Windows, or not the main thread
     try:
         await stop.wait()
     finally:

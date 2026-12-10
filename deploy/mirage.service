@@ -1,0 +1,20 @@
+# systemd service: keeps Mirage running 24/7 and restarts it after crashes or reboots.
+# Install (as root), after putting Mirage in /opt/mirage:
+#   cp deploy/mirage.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now mirage
+#   journalctl -u mirage -f        # see the log, setup code and pairing code
+[Unit]
+Description=Mirage email bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/mirage
+ExecStart=/usr/bin/python3 /opt/mirage/app.py --server
+Environment=PYTHONUNBUFFERED=1
+Environment=PORT=8080
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -9,42 +9,55 @@ Give Mirage a spreadsheet, a Word file, a PDF or just a pasted list. It finds ev
 
 ---
 
-## Three ways to use it
+## How it works
 
-| | What it is | Start it with |
-| --- | --- | --- |
-| **Telegram bot** | Control everything from Telegram: upload a file, preview, send, pause, stop. Also opens a small web dashboard. | `python bot.py` |
-| **Terminal app** | An interactive menu in your terminal with a live progress screen. | `python app.py` |
-| **Command line** | One command for scripts and power users. | `python mirage.py contacts.xlsx --template template.txt` |
+Run one program, `python app.py`. On your computer it opens an interactive menu **and** starts your Telegram bot in the background, so you can run campaigns from the terminal or from your phone, at the same time, with the same email login, template and sent log. On a server it runs the Telegram bot and a small web dashboard, 24/7.
 
-All three use the same engine, template and sent log.
+| You run | You get |
+| --- | --- |
+| `python app.py` on your PC | Terminal menu + Telegram bot while it's open |
+| `python app.py --server` (or any server, Manus, Docker) | Telegram bot + web dashboard, always on |
+| `python mirage.py ...` | One-line command for scripts |
 
 ## Quick start on your computer (Windows)
 
 1. Install [Python 3.10 or newer](https://www.python.org/downloads/). Tick **Add Python to PATH** during install.
-2. [Download this repo as a ZIP](https://github.com/DragAditya/Mirage/archive/refs/heads/main.zip) and unzip it.
-3. Double-click **Start Mirage Bot.bat** for the Telegram bot, or **Start Mirage.bat** for the terminal app. The first run installs what it needs.
+2. [Download Mirage as a ZIP](https://github.com/DragAditya/Mirage/archive/refs/heads/main.zip) and unzip it.
+3. Double-click **Start Mirage.bat**. The first run installs what it needs.
 
-On Mac or Linux:
-```bash
-pip install -r requirements.txt
-python bot.py      # or: python app.py
-```
+On Mac or Linux: `pip install -r requirements.txt` then `python app.py`.
 
-### First run of the Telegram bot
-1. In Telegram, open **@BotFather**, send `/newbot`, and copy the token it gives you.
-2. Paste the token when Mirage asks. It's saved, so you're asked only once.
-3. Mirage shows a 6-digit pairing code. Send your bot `/start 123456`. From now on it answers only you.
+### What happens on the first run
+1. **Connect Telegram (optional).** In Telegram open **@BotFather**, send `/newbot`, copy the token and paste it. Or choose *Skip* and add it later from the menu.
+2. **Pair your Telegram.** The top of the screen shows `send it /start 123456`. Send that to your bot. From then on it answers only you.
+3. **Sign in to your email.** For Gmail use an [App Password](https://myaccount.google.com/apppasswords). This one login is used by the terminal and the bot.
 
-## Deploy to a server
+The bot replies to every message. If it isn't paired yet, it tells you how to pair.
 
-Click a button above, or run it on any host that can run Python or Docker (Render, Koyeb, Railway, Fly.io, a VPS, Manus).
+## Run it 24/7
 
-1. Deploy. The server log shows a line like `Web panel setup code: D2A1FFBA`.
-2. Open your app's web address. Enter the setup code, your bot token and a dashboard password.
-3. The dashboard shows a pairing code. Send it to your bot: `/start 123456`.
+### Manus Cloud Computer (recommended)
+Manus gives you an always-on Ubuntu machine. Paste this to Manus, with your token from @BotFather:
 
-Mirage picks the right mode by itself. With a public https address it uses a Telegram webhook, so hosts that sleep wake up when you message the bot. Without one it polls Telegram, which works anywhere.
+> Set up https://github.com/DragAditya/Mirage on my cloud computer so it runs 24/7 and starts again after a reboot.
+> Clone it to /opt/mirage and run `pip install -r requirements.txt`.
+> Save my Telegram bot token with: `python3 /opt/mirage/app.py --set-token MY_TOKEN_HERE`
+> Install `deploy/mirage.service` as a systemd service (instructions are at the top of that file) and start it.
+> If systemd isn't available, keep `python3 /opt/mirage/app.py --server` running with a process manager such as supervisor or pm2, restarting on failure and on boot.
+> Then run `python3 /opt/mirage/app.py --pair-code` and tell me the line it prints.
+
+Send the printed `/start 123456` to your bot and you're done. If Gmail won't connect from there, add a Brevo account in the bot (see below).
+
+### One-click hosts
+The buttons at the top deploy to Render or Koyeb. Any host that runs Python or Docker works (Railway, Fly.io, a VPS): the start command is `python app.py --server`.
+
+1. Deploy. The server log shows `Web panel setup code: D2A1FFBA`.
+2. Open your app's address. Enter the setup code, your bot token and a dashboard password.
+3. Send the pairing code from the dashboard to your bot.
+
+With a public https address Mirage uses a Telegram webhook, so hosts that sleep wake up when you message the bot. Without one it polls Telegram, which works anywhere.
+
+**Run only one copy per bot.** If the same bot runs on your PC and a server at the same time, Telegram splits your messages between them and the bot seems to ignore you. Mirage warns you when it detects this. Close the app on your PC while the server copy is running.
 
 ### Before you pick a free host
 
@@ -69,6 +82,8 @@ You don't need any of these. Use them on hosts that wipe files, or to skip the s
 | `BREVO_API_KEY` + `FROM_EMAIL` | A ready-made sending account |
 | `PUBLIC_URL` | Your app's https address, if the host doesn't provide it |
 | `DATA_DIR` | Where Mirage keeps its files (point it at a persistent disk) |
+
+Server helpers: `python app.py --set-token TOKEN` saves the bot token, `python app.py --pair-code` prints the pairing code.
 
 ## Using the Telegram bot
 
@@ -114,7 +129,7 @@ If someone's row has no value for a placeholder, they're skipped and listed, so 
 
 ## Terminal app and command line
 
-`python app.py` signs you in (app password, Google sign-in, SMTP key or HTTPS API key), remembers you in your system's secure credential store, and walks you through the same steps as the bot, with a live progress screen.
+`python app.py` signs you in (app password, Google sign-in, SMTP key or HTTPS API key), remembers you in your system's secure credential store, and walks you through the same steps as the bot, with a live progress screen. The **Telegram bot** menu item changes the token, shows the pairing code and the dashboard address, and restarts the bot.
 
 `python mirage.py` is the same engine as one command:
 
@@ -151,7 +166,7 @@ Email people you have a real reason to contact, keep the list small and personal
 | --- | --- |
 | `Login rejected` with Gmail | Use a 16-character [App Password](https://myaccount.google.com/apppasswords), not your normal password. 2-Step Verification must be on. |
 | `Couldn't connect` on a server | The host blocks SMTP. Use a Brevo or SendGrid API account. |
-| The bot doesn't reply | Check that the server is running. On a free host it may be waking up: wait a minute. Check the log for errors. |
+| The bot doesn't reply | Check that Mirage is running, and that only one copy runs for this bot. On a free host it may be waking up: wait a minute. Every message the bot receives is written to `data/mirage.log` (or the server log). |
 | "This bot is private" | You're not paired. Send `/start CODE` with the code from the log or dashboard, or set `ALLOWED_USER_IDS`. |
 | Emails land in spam | Send fewer, more personal emails. Use your real name. With Brevo or SendGrid, verify your domain. |
 | `File not found` on the command line | Put the file in the Mirage folder and use its exact name in quotes. |
@@ -160,9 +175,10 @@ Email people you have a real reason to contact, keep the list small and personal
 
 | File | What it does |
 | --- | --- |
-| `bot.py` | Telegram bot |
+| `app.py` | Start here. Interactive app with the Telegram bot built in; `--server` for hosting |
+| `bot.py` | Telegram bot screens and logic |
 | `web.py` | Web dashboard, webhook and bot runner |
-| `app.py` | Interactive terminal app |
+| `deploy/mirage.service` | systemd service for always-on Linux machines (Manus, VPS) |
 | `mirage.py` | Engine: reads files, finds emails, fills templates, sends. Also the command-line tool |
 | `template.txt` | Your email template |
 | `render.yaml`, `Dockerfile`, `Procfile` | Deployment settings for Render, Docker hosts and Procfile hosts |

@@ -12,6 +12,7 @@ test to yourself, then sends to everyone with live progress.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import random
 import smtplib
@@ -39,8 +40,16 @@ APP = "mirage"
 HERE = Path(__file__).resolve().parent
 CONFIG_DIR = Path.home() / ".mirage"
 CONFIG = CONFIG_DIR / "config.json"
-LOG = HERE / "sent_log.csv"
-DEFAULT_TEMPLATE = HERE / "template.txt"
+# Shared with the Telegram bot: same log, same template
+DATA = Path(os.environ.get("DATA_DIR", HERE / "data"))
+DATA.mkdir(parents=True, exist_ok=True)
+LOG = DATA / "sent_log.csv"
+DEFAULT_TEMPLATE = DATA / "template.txt"
+if not LOG.exists() and (HERE / "sent_log.csv").exists():      # older versions kept it next to app.py
+    (HERE / "sent_log.csv").replace(LOG)
+if not DEFAULT_TEMPLATE.exists() and (HERE / "template.txt").exists():
+    DEFAULT_TEMPLATE.write_text((HERE / "template.txt").read_text(encoding="utf-8"), encoding="utf-8")
+PORT = int(os.environ.get("PORT", "8080"))
 
 console = Console()
 STYLE = Style([
@@ -74,6 +83,8 @@ def header(subtitle: str = ""):
     console.print(Panel.fit(
         Text.assemble(("Mirage", "bold"), ("  ·  personalised email, one at a time", "dim")),
         border_style="blue"))
+    if TG.running:
+        console.print(TG.status_line() + "\n")
     if subtitle:
         console.print(f"[bold]{subtitle}[/]\n")
 
@@ -878,6 +889,196 @@ def settings_menu(accs: Accounts):
     time.sleep(0.8)
 
 
+# --------------------------------------------------------------------------
+# Telegram bot, running inside this app on a background thread
+# --------------------------------------------------------------------------
+
+class TelegramService:
+    """Runs the Telegram bot and web panel (web.serve) on their own event loop and thread."""
+
+    def __init__(self):
+        self.thread = None
+        self.loop = None
+        self.stop_event = None
+        self.running = False
+
+    def start(self):
+        import threading
+        if self.running:
+            return
+        ready = threading.Event()
+
+        def run():
+            import asyncio
+            import web
+            self.loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(self.loop)
+            self.stop_event = asyncio.Event()
+            ready.set()
+            try:
+                self.loop.run_until_complete(web.serve(PORT, self.stop_event, embedded=True))
+            except Exception as ex:
+                logging.getLogger("mirage").exception("Telegram service stopped: %s", ex)
+            finally:
+                self.running = False
+
+        self.thread = threading.Thread(target=run, name="mirage-telegram", daemon=True)
+        self.running = True
+        self.thread.start()
+        ready.wait(5)
+
+    def call(self, coro, timeout=60):
+        """Run a coroutine on the bot's loop from the terminal thread."""
+        import asyncio
+        return asyncio.run_coroutine_threadsafe(coro, self.loop).result(timeout)
+
+    def restart_bot(self):
+        import web
+        self.call(web.RUNNER.start())
+
+    def stop(self):
+        if self.running and self.loop and self.stop_event:
+            self.loop.call_soon_threadsafe(self.stop_event.set)
+            self.thread.join(10)
+        self.running = False
+
+    def status_line(self) -> str:
+        import bot
+        import web
+        r = web.RUNNER
+        if not bot.get_token():
+            return "[dim]Telegram: not connected (menu → Telegram bot)[/]"
+        if r.error:
+            return f"[red]Telegram: {r.error}[/]"
+        if r.mode in ("polling", "webhook"):
+            if bot.owners():
+                return f"[green]Telegram: @{r.username} online[/] [dim]· paired[/]"
+            return (f"[yellow]Telegram: @{r.username} online · not paired yet: send it[/] "
+                    f"[bold]/start {bot.PAIR['code']}[/]")
+        return "[yellow]Telegram: starting...[/]"
+
+
+TG = TelegramService()
+
+
+def telegram_first_run() -> None:
+    """First launch: offer to connect the Telegram bot before anything else."""
+    import bot
+    if bot.get_token() or bot.CONFIG.get("telegram_skipped"):
+        return
+    header("Step 1 · Connect Telegram (optional)")
+    console.print("With Telegram connected you can run campaigns from your phone too. The bot runs "
+                  "while this app is open, or 24/7 on a server.\n\n"
+                  "Get a token: in Telegram open [bold]@BotFather[/], send [bold]/newbot[/], pick a name, "
+                  "and copy the token it gives you.\n")
+    if ask(questionary.select("Connect a Telegram bot now?", style=STYLE, choices=[
+            Choice("Paste my bot token", "yes"), Choice("Skip for now (add it later from the menu)", "skip")])) == "skip":
+        bot.CONFIG["telegram_skipped"] = True
+        bot.save_config(bot.CONFIG)
+        return
+    connect_token()
+
+
+def connect_token() -> bool:
+    import bot
+    for _ in range(3):
+        tok = ask(questionary.password("Bot token:", style=STYLE,
+                                       validate=lambda t: (":" in t and len(t) > 20) or "That doesn't look like a token")).strip()
+        with console.status("Checking token with Telegram..."):
+            name = bot.check_token(tok)
+        if name:
+            bot.CONFIG["token"] = tok
+            bot.CONFIG.pop("telegram_skipped", None)
+            bot.save_config(bot.CONFIG)
+            console.print(f"[green]✓ Connected to @{name}.[/]")
+            if TG.running:
+                with console.status("Restarting the bot..."):
+                    TG.restart_bot()
+            time.sleep(1)
+            return True
+        console.print("[red]✗ Telegram didn't accept that token. Copy it again from @BotFather.[/]")
+    return False
+
+
+def telegram_menu():
+    import bot
+    import web
+    while True:
+        header("Telegram bot")
+        r = web.RUNNER
+        if bot.get_token():
+            if not bot.owners():
+                console.print(Panel(f"Open [bold]@{r.username or 'your bot'}[/] in Telegram and send:\n\n"
+                                    f"[bold]   /start {bot.PAIR['code']}[/]\n\nThe first account to send this becomes "
+                                    "the owner. Everyone else is refused.", border_style="yellow"))
+            else:
+                console.print(f"Paired with {len(bot.owners())} Telegram account(s).")
+            panel = f"http://localhost:{PORT}"
+            console.print(f"Web dashboard: {panel}" + (f"  [dim](first time: setup code {web.SETUP['code']})[/]"
+                                                      if not web.panel_ready() else ""))
+            if r.panel_error:
+                console.print(f"[yellow]{r.panel_error}[/]")
+            console.print("[dim]Log of what the bot receives: data/mirage.log[/]\n")
+        choices = [Choice("🔑  Connect / change bot token", "token")]
+        if bot.get_token():
+            choices += [Choice("🔄  Restart the bot", "restart"),
+                        Choice("🧹  Unpair owners and make a new code", "unpair")]
+        choices.append(Choice("↩   Back", "back"))
+        pick = ask(questionary.select("", choices=choices, style=STYLE))
+        if pick == "back":
+            return
+        if pick == "token":
+            connect_token()
+        elif pick == "restart":
+            with console.status("Restarting..."):
+                TG.restart_bot()
+        elif pick == "unpair" and ask(questionary.confirm("Unpair everyone?", default=False, style=STYLE)):
+            bot.CONFIG["owners"] = []
+            bot.new_pair_code()
+
+
+# --------------------------------------------------------------------------
+# One email login for both: sync accounts between the terminal app and the bot
+# --------------------------------------------------------------------------
+
+def sync_to_bot(acc: "Account | None"):
+    """Make the terminal's active account the bot's active account too."""
+    if not acc or not acc.secret or acc.method == "google":
+        return
+    import bot
+    d = acc.data
+    common = {"from_email": d.get("from_email") or d["user"], "user": d["user"], "from_name": d.get("from_name", ""),
+              "reply_to": d.get("reply_to", ""), "provider": d.get("provider", ""), "id": f"term:{acc.id}"}
+    if acc.method == "httpapi":
+        b = {**common, "kind": "api", "api": d["api"]}
+    else:
+        b = {**common, "kind": "smtp", "host": d["host"], "port": int(d["port"])}
+    cur = bot.STORE.active
+    if cur and cur["id"] == b["id"] and bot.STORE.secrets.get(b["id"]) == acc.secret:
+        return
+    bot.STORE.add(b, acc.secret)
+
+
+def adopt_from_bot(accs: "Accounts"):
+    """If you signed in through Telegram, use that account here too."""
+    import bot
+    b = bot.STORE.active
+    if not b or b.get("env") or b["id"].startswith("term:"):
+        return
+    secret = bot.STORE.secrets.get(b["id"])
+    if b["kind"] == "api":
+        data = {"id": f"tg:{b['id']}", "method": "httpapi", "api": b["api"], "provider": b.get("provider", ""),
+                "host": f"api.{b['api']}.com", "port": 443}
+    else:
+        data = {"id": f"tg:{b['id']}", "method": "password", "provider": b.get("provider", ""),
+                "host": b["host"], "port": b["port"]}
+    data.update(user=b["user"], from_email=b.get("from_email", b["user"]), from_name=b.get("from_name", ""),
+                reply_to=b.get("reply_to", ""))
+    a = Account(data)
+    a.secret = secret
+    accs.add(a)
+
+
 def startup(accs: Accounts):
     """Use the saved account if it still works; otherwise ask to sign in."""
     acc = accs.active
@@ -896,8 +1097,80 @@ def startup(accs: Accounts):
         time.sleep(1.5)
 
 
+def run_server():
+    """No terminal (a server, Manus, Docker): run the Telegram bot and web panel only."""
+    import web
+    web.run(PORT)
+
+
+def cli_flags() -> bool:
+    """Small helpers for servers. Returns True if a flag was handled."""
+    args = sys.argv[1:]
+    if "--set-token" in args:
+        import bot
+        i = args.index("--set-token")
+        tok = args[i + 1].strip() if i + 1 < len(args) else ""
+        name = bot.check_token(tok)
+        if not name:
+            sys.exit("Telegram didn't accept that token. Copy it again from @BotFather.")
+        bot.CONFIG["token"] = tok
+        bot.CONFIG.pop("telegram_skipped", None)
+        bot.save_config(bot.CONFIG)
+        print(f"Saved. Bot: @{name}")
+        if not bot.owners():
+            print(f"Pair it: open @{name} in Telegram and send   /start {bot.PAIR['code']}")
+        print("Restart Mirage if it's already running.")
+        return True
+    if "--pair-code" in args:
+        import bot
+        if bot.owners():
+            print(f"Already paired with {len(bot.owners())} account(s). Unpair from the app's Telegram menu "
+                  "or the web dashboard to get a new code.")
+        else:
+            print(f"Send your bot:   /start {bot.PAIR['code']}")
+        return True
+    if "--help" in args or "-h" in args:
+        print("python app.py                 interactive app + Telegram bot\n"
+              "python app.py --server        bot + web panel only (servers, Manus, Docker)\n"
+              "python app.py --set-token T   save the Telegram bot token\n"
+              "python app.py --pair-code     show the code to pair your Telegram account")
+        return True
+    return False
+
+
 def main():
+    if cli_flags():
+        return
+    if "--server" in sys.argv or not sys.stdin or not sys.stdin.isatty():
+        return run_server()
+
+    # The bot's log goes to a file so it doesn't draw over this screen
+    logging.basicConfig(filename=str(DATA / "mirage.log"), level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        import importlib
+        importlib.import_module("bot")  # loads settings shared with the Telegram bot
+    except ImportError:
+        console.print("[yellow]Telegram libraries missing, so the bot is off. Run: pip install -r requirements.txt[/]")
+        time.sleep(2)
+        return main_menu(None)
+
+    try:
+        telegram_first_run()
+    except KeyboardInterrupt:
+        pass
+    TG.start()
+    try:
+        main_menu(TG)
+    finally:
+        with console.status("Stopping the Telegram bot..."):
+            TG.stop()
+
+
+def main_menu(tg):
     accs = Accounts()
+    if tg and not accs.active:
+        adopt_from_bot(accs)
     startup(accs)
     while True:
         try:
@@ -910,24 +1183,32 @@ def main():
                         return
                 continue
             acc = accs.active
+            if tg:
+                sync_to_bot(acc)
             header()
             console.print(f"Signed in as [bold green]{acc.smtp_cfg()['from_email']}[/]   "
                           f"[dim]{acc.data.get('provider', '')} · {METHOD_LABEL[acc.method]}[/]\n")
-            choice = ask(questionary.select("What do you want to do?", style=STYLE, choices=[
+            choices = [
                 Choice("✉️   New email campaign", "new"),
                 Choice("📋  View sent log", "log"),
                 Choice(f"👤  Accounts ({len(accs.items)} saved): switch, add, sign out", "accounts"),
-                Choice("⚙️   Settings", "settings"),
-                Choice("🚪  Exit", "exit"),
-            ]))
+            ]
+            if tg:
+                choices.append(Choice("🤖  Telegram bot: token, pairing, dashboard", "telegram"))
+            choices += [Choice("⚙️   Settings", "settings"), Choice("🚪  Exit", "exit")]
+            choice = ask(questionary.select("What do you want to do?", style=STYLE, choices=choices))
             if choice == "new":
                 new_campaign(accs)
             elif choice == "log":
                 show_log()
             elif choice == "accounts":
                 accounts_menu(accs)
+            elif choice == "telegram":
+                telegram_menu()
             elif choice == "settings":
                 settings_menu(accs)
+                if tg:
+                    sync_to_bot(accs.active)
             else:
                 console.print("Bye 👋")
                 return

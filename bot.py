@@ -37,7 +37,7 @@ from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb, Up
 from telegram.constants import ParseMode
 from telegram.error import BadRequest
 from telegram.ext import (Application, ApplicationBuilder, CallbackQueryHandler, CommandHandler, ContextTypes,
-                          MessageHandler, filters)
+                          MessageHandler, TypeHandler, filters)
 
 import mirage as mm
 
@@ -112,9 +112,22 @@ def public_url() -> str:
     return CONFIG.get("public_url", "").rstrip("/")
 
 
-# One-time code to pair your Telegram account as the owner (shown in the terminal / web panel)
+# One-time code to pair your Telegram account as the owner (shown in the terminal / web panel / log).
+# Kept in config.json until someone pairs, so every way of running Mirage shows the same code.
 import secrets as _secrets
-PAIR = {"code": f"{_secrets.randbelow(10**6):06d}", "fails": 0}
+
+
+def new_pair_code() -> str:
+    code = f"{_secrets.randbelow(10**6):06d}"
+    CONFIG["pair_code"] = code
+    save_config(CONFIG)
+    PAIR.update(code=code, fails=0)
+    return code
+
+
+PAIR = {"code": CONFIG.get("pair_code") or "", "fails": 0}
+if not PAIR["code"]:
+    new_pair_code()
 FREE_PLAN = os.environ.get("FREE_PLAN", "").lower() in {"1", "true", "yes"}
 DEFAULT_NAME = os.environ.get("FROM_NAME", "")
 
@@ -313,10 +326,13 @@ def authorised(fn):
         if not user or user.id not in owners():
             if update.effective_chat and update.effective_chat.type == "private":
                 if not owners():
-                    msg = ("👋 This bot has no owner yet. Send <code>/start CODE</code> with the 6-digit code shown "
-                           "in the terminal or on the web panel where the bot runs.")
+                    msg = ("👋 <b>Hi, I'm Mirage.</b> I'm running, but I don't have an owner yet.\n\n"
+                           "To make me yours, send <code>/start</code> followed by the 6-digit code shown where "
+                           "Mirage is running (the terminal app's Telegram screen, the server log, or the web panel).\n\n"
+                           "Example: <code>/start 123456</code>")
                 else:
-                    msg = f"⛔ This bot is private. Your Telegram user ID is <code>{user.id if user else '?'}</code>."
+                    msg = (f"⛔ This bot is private and belongs to someone else.\n"
+                           f"Your Telegram user ID is <code>{user.id if user else '?'}</code>.")
                 await update.effective_chat.send_message(msg, parse_mode=ParseMode.HTML)
             if update.callback_query:
                 await update.callback_query.answer()
@@ -358,13 +374,13 @@ async def cmd_start_or_pair(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         code = (ctx.args[0] if ctx.args else "").strip()
         if code and _secrets.compare_digest(code, PAIR["code"]):
             CONFIG["owners"] = sorted(set(CONFIG.get("owners", [])) | {user.id})
-            save_config(CONFIG)
+            new_pair_code()  # the used code stops working
             log.info("Paired owner %s", user.id)
             await update.effective_chat.send_message("✅ Paired. This bot now answers only you.")
         elif code:
             PAIR["fails"] += 1
             if PAIR["fails"] >= 5:  # stop guessing: new code
-                PAIR.update(code=f"{_secrets.randbelow(10**6):06d}", fails=0)
+                new_pair_code()
                 log.warning("Too many wrong pairing codes. New code: %s", PAIR["code"])
             await update.effective_chat.send_message("❌ Wrong code. Check the terminal or web panel.")
             return
@@ -1100,12 +1116,35 @@ async def cmd_status(update, ctx):
     await _status(update, ctx)
 
 
+async def log_update(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Every update is logged, so you can see in the log that Telegram reaches the bot."""
+    u = update.effective_user
+    what = (update.message.text if update.message and update.message.text else
+            f"button {update.callback_query.data}" if update.callback_query else
+            "file" if update.message and update.message.document else "update")
+    if what.lower().startswith(("/start ",)):
+        what = "/start <code>"
+    log.info("Telegram: %s (%s) sent %s", u.first_name if u else "?", u.id if u else "?", what[:40])
+
+
+@authorised
+async def cmd_unknown(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await say(update, "I don't know that command. Here's the menu:\n\n" + menu_text(), MAIN_KB)
+
+
+@authorised
+async def on_other(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await say(update, "I can read files (xlsx, csv, docx, pdf, txt, html) and text. Here's the menu:\n\n"
+              + menu_text(), MAIN_KB)
+
+
 async def on_error(update, ctx: ContextTypes.DEFAULT_TYPE):
     log.error("Error while handling an update: %s", ctx.error, exc_info=ctx.error)
     try:
         if isinstance(update, Update) and update.effective_chat and update.effective_user \
                 and update.effective_user.id in owners():
-            await update.effective_chat.send_message("⚠️ Something went wrong. Try /start.")
+            await update.effective_chat.send_message(
+                f"⚠️ Something went wrong ({type(ctx.error).__name__}). Your data is safe. Try /start.")
     except Exception:
         pass
 
@@ -1132,6 +1171,9 @@ def build_app(request=None, token: str | None = None) -> Application:
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(filters.Document.ALL, on_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    app.add_handler(MessageHandler(filters.COMMAND, cmd_unknown))     # any other /command
+    app.add_handler(MessageHandler(filters.ALL, on_other))            # photos, stickers, voice...
+    app.add_handler(TypeHandler(Update, log_update), group=-1)        # log every incoming update
     app.add_error_handler(on_error)
     return app
 

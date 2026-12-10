@@ -9,4 +9,4 @@ USER mirage
 ENV DATA_DIR=/app/data PORT=8080 PYTHONUNBUFFERED=1
 EXPOSE 8080
 HEALTHCHECK CMD python -c "import urllib.request,os;urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PORT\",\"8080\")}/health')" || exit 1
-CMD ["python", "bot.py"]
+CMD ["python", "app.py", "--server"]
