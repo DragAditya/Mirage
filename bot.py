@@ -254,6 +254,16 @@ class Store:
 STORE = Store()
 
 
+def reload_state():
+    """Re-read the data folder (after a backup was restored into it)."""
+    global STORE
+    CONFIG.clear()
+    CONFIG.update(load_config())
+    if CONFIG.get("pair_code"):
+        PAIR.update(code=CONFIG["pair_code"], fails=0)
+    STORE = Store()
+
+
 def make_sender(acc: dict):
     secret = STORE.secrets.get(acc["id"], "")
     if acc["kind"] == "gmail":
@@ -389,7 +399,12 @@ async def cmd_start_or_pair(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             CONFIG["owners"] = sorted(set(CONFIG.get("owners", [])) | {user.id})
             new_pair_code()  # the used code stops working
             log.info("Paired owner %s", user.id)
-            await update.effective_chat.send_message("✅ Paired. This bot now answers only you.")
+            extra = ""
+            if (FREE_PLAN or os.environ.get("RENDER")) and not os.environ.get("ALLOWED_USER_IDS"):
+                extra = (f"\n\n⚠️ This host forgets files when it restarts. So I always remember you, add this "
+                         f"in your host's Environment settings:\n<code>ALLOWED_USER_IDS</code> = <code>{user.id}</code>")
+            await update.effective_chat.send_message("✅ Paired. This bot now answers only you." + extra,
+                                                     parse_mode=ParseMode.HTML)
         elif code:
             PAIR["fails"] += 1
             if PAIR["fails"] >= 5:  # stop guessing: new code

@@ -315,6 +315,19 @@ def login_page(error: str = "") -> web.Response:
 autocomplete="current-password"><p style="margin-top:16px"><button type="submit">Sign in</button></p></form></div>""")
 
 
+def backup_card() -> str:
+    import backup
+    if not backup.enabled():
+        if bot.FREE_PLAN or os.environ.get("RENDER"):
+            return f'<div class="card"><h2>Backup</h2><p class="err">{e(backup.why_off())}</p></div>'
+        return ""
+    st = backup.STATE
+    when = time.strftime("%H:%M", time.localtime(st["last_time"])) if st["last_time"] else "not yet"
+    note = f'<p class="muted">{e(st["note"])}</p>' if st["note"] else ""
+    return (f'<div class="card"><h2>Backup</h2><p>Saved to your Telegram chat as a pinned, encrypted file. '
+            f'Last saved: <strong>{e(when)}</strong>.</p>{note}</div>')
+
+
 def dashboard(msg: str = "", error: str = "") -> web.Response:
     acc = bot.STORE.active
     ok, bad = bot.log_stats()
@@ -346,6 +359,7 @@ def dashboard(msg: str = "", error: str = "") -> web.Response:
 <div class="stat"><b id="c-fail">0</b><span>failed</span></div></div>
 <p class="muted" id="c-note" style="margin-top:10px"></p><ul id="c-recent"></ul></div>
 
+{backup_card()}
 <div class="card"><h2>Sending account</h2>
 <p>{e(bot.acc_label(acc)) if acc else 'None yet. Add one in Telegram: Accounts → Add account.'}</p></div>
 
@@ -555,7 +569,15 @@ async def serve(port: int, stop: asyncio.Event | None = None, embedded: bool = F
     url = bot.public_url() or f"http://localhost:{port}"
     if not embedded:
         print(f"\nMirage is running.  Web panel: {url}", flush=True)
+    import backup
+    if backup.enabled() and bot.get_token():
+        restored = await backup.restore(bot.get_token())
+        if restored and not embedded:
+            print(f"Restored from your Telegram backup: {', '.join(restored)}", flush=True)
+    elif (bot.FREE_PLAN or os.environ.get("RENDER")) and not embedded:
+        print(f"Note: {backup.why_off()} Without it this host forgets your setup on every restart.", flush=True)
     await RUNNER.start()
+    asyncio.get_running_loop().create_task(backup.loop(RUNNER))
     if not bot.get_token() and not embedded:
         print("No bot token yet: open the web panel to add it.", flush=True)
     announce()
@@ -570,6 +592,11 @@ async def serve(port: int, stop: asyncio.Event | None = None, embedded: bool = F
     try:
         await stop.wait()
     finally:
+        if RUNNER.app is not None:  # last backup before the host stops us
+            try:
+                await asyncio.wait_for(backup.save(RUNNER.app.bot), 15)
+            except Exception:
+                pass
         await RUNNER.stop()
         await runner.cleanup()
 

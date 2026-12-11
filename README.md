@@ -65,7 +65,7 @@ With a public https address Mirage uses a Telegram webhook, so hosts that sleep 
 | --- | --- |
 | **Are email ports open?** | Many free hosts, Render's free plan included, block SMTP ports 465 and 587, so Gmail app passwords can't connect. Use **Sign in with Google** in the bot instead: it sends through the Gmail API over HTTPS, free. |
 | **Does it sleep?** | Render's free plan sleeps after 15 minutes with no visitors. A long campaign can stop half-way. Keep campaigns short or use a paid, always-on plan. |
-| **Are files kept?** | Some free hosts wipe files on restart, and with them your token, password, pairing and log. Set the environment variables below to keep your setup. Mirage also sends you the log after every campaign, and you can import it back. |
+| **Are files kept?** | Some free hosts, Render's free plan included, wipe files on every restart. Mirage handles this: it saves everything (pairing, email login, settings, template, sent log) as one **encrypted, pinned file in your Telegram chat**, and brings it back after a restart. This needs `SECRET_KEY` (Render makes one for you) and `ALLOWED_USER_IDS`. Don't unpin or delete that file. |
 
 More detail, plus a prompt you can give an AI agent like Manus, is in [HOSTING.md](HOSTING.md).
 
@@ -77,12 +77,13 @@ You don't need any of these. Use them on hosts that wipe files, or to skip the s
 | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather |
 | `PANEL_PASSWORD` | Dashboard password |
-| `ALLOWED_USER_IDS` | Your Telegram user ID (get it from @userinfobot), so you don't need to pair |
+| `ALLOWED_USER_IDS` | Your Telegram user ID (get it from @userinfobot). Skips pairing, and lets Mirage find its backup after a restart |
 | `SECRET_KEY` | Encrypts logins you add in Telegram. Set any long random text and don't change it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `FROM_EMAIL` | Your Google sign-in, so free hosts that wipe files never forget it. The bot gives you these values after you sign in |
 | `BREVO_API_KEY` or `SENDGRID_API_KEY` + `FROM_EMAIL` | A sending account through Brevo or SendGrid |
 | `PUBLIC_URL` | Your app's https address, if the host doesn't provide it |
 | `DATA_DIR` | Where Mirage keeps its files (point it at a persistent disk) |
+| `TELEGRAM_BACKUP` | `1` to keep the encrypted Telegram backup on any host, `0` to turn it off. On by default on Render's free plan |
 
 Server helpers: `python app.py --set-token TOKEN` saves the bot token, `python app.py --pair-code` prints the pairing code.
 
@@ -196,6 +197,7 @@ Email people you have a real reason to contact, keep the list small and personal
 | `app.py` | Start here. Interactive app with the Telegram bot built in; `--server` for hosting |
 | `bot.py` | Telegram bot screens and logic |
 | `web.py` | Web dashboard, webhook and bot runner |
+| `backup.py` | Encrypted backup to your Telegram chat, for hosts that wipe files |
 | `deploy/mirage.service` | systemd service for always-on Linux machines (Manus, VPS) |
 | `mirage.py` | Engine: reads files, finds emails, fills templates, sends. Also the command-line tool |
 | `template.txt` | Your email template |
