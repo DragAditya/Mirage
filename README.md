@@ -117,7 +117,40 @@ Server helpers: `python app.py --set-token TOKEN` saves the bot token, `python a
 5. **Preview.** Page through every personalised email with ◀ ▶.
 6. **Test**, then **Send.** A live card shows progress, sent and failed counts, and the countdown to the next email, with **Pause**, **Resume** and **Stop**.
 
-Commands: `/start` `/new` `/status` `/log` `/accounts` `/settings` `/about` `/cancel` `/help`
+**Commands**
+
+| Command | What it does |
+| --- | --- |
+| `/start` | Main menu |
+| `/new` | Start a campaign |
+| `/status` | Live progress |
+| `/pause` `/resume` `/stop` | Control the campaign that's sending |
+| `/template` | See or replace your email template |
+| `/testmail [address]` | Send a short test email to check your account |
+| `/stats` | Emails sent today, in the last 7 days and in total |
+| `/log` | Download the sent log (and import one back) |
+| `/accounts` | Sign in, switch or remove email accounts |
+| `/settings` | All settings (below) |
+| `/dashboard` | Link to the web dashboard |
+| `/backup` | Save the encrypted backup to your chat now |
+| `/id` | Your Telegram user ID (works for anyone) |
+| `/ping` | Check the bot is alive, and its uptime |
+| `/about` | Version, where it runs, sending account |
+| `/help` | Everything Mirage can do |
+| `/cancel` | Cancel what you're doing |
+
+**Settings** (`/settings`)
+
+| Setting | What it does |
+| --- | --- |
+| Gap between emails | 15–90 seconds, randomised a little. Slower looks less like spam |
+| Max per campaign | 10–100. The rest wait for the next campaign |
+| Daily limit | Off, 20, 50 or 100 a day. Sending stops when it's reached and carries on tomorrow |
+| Name shown, Reply-to | How your emails appear and where replies go |
+| Signature | Added to the end of every email |
+| Opt-out line | Adds "reply 'no' and I won't write again" to every email |
+| Test address | Where test emails go |
+| Log after campaign | Whether the bot sends you the log file after each campaign |
 
 The main menu also has a **🌐 Dashboard** button (when Mirage runs on a host with a public address, it finds the link by itself) and **ℹ️ About**, which shows the version, where it's running, the sending account and the GitHub link. On its first start the bot sets its own description and, if it has no profile photo yet, the Mirage logo.
 

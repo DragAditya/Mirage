@@ -170,7 +170,8 @@ def _fernet():
 
 class Store:
     def __init__(self):
-        self.state = {"accounts": [], "active": None, "delay": 45, "max": 50}
+        self.state = {"accounts": [], "active": None, "delay": 45, "max": 50, "daily": 0, "test_to": "",
+                      "signature": "", "opt_out": False, "log_after": True}
         self.secrets: dict[str, str] = {}  # in memory, decrypted
         if STATE_FILE.exists():
             try:
@@ -389,6 +390,47 @@ def authorised(fn):
     return wrapper
 
 
+STARTED = time.time()
+OPT_OUT_LINE = "P.S. If you'd rather not get emails from me, just reply \"no\" and I won't write again."
+
+
+def sent_since(days: int = 0) -> int:
+    """Emails sent today (days=0) or in the last `days` days, from the sent log."""
+    if not LOG.exists():
+        return 0
+    from datetime import date, timedelta
+    first = (date.today() - timedelta(days=days)).isoformat()
+    with LOG.open(encoding="utf-8") as f:
+        return sum(1 for r in csv.DictReader(f) if r.get("status") == "sent" and r.get("time", "")[:10] >= first)
+
+
+def daily_left() -> int | None:
+    """How many more emails today's limit allows (None = no limit)."""
+    lim = int(STORE.state.get("daily") or 0)
+    return max(0, lim - sent_since(0)) if lim else None
+
+
+def campaign_size(n_jobs: int) -> int:
+    n = min(n_jobs, STORE.state["max"])
+    left = daily_left()
+    return n if left is None else min(n, left)
+
+
+def finish_body(body: str) -> str:
+    """Add the signature and opt-out line from Settings to an email body."""
+    sig = (STORE.state.get("signature") or "").strip()
+    if sig and sig not in body:
+        body = body.rstrip() + "\n\n" + sig
+    if STORE.state.get("opt_out") and OPT_OUT_LINE not in body:
+        body = body.rstrip() + "\n\n" + OPT_OUT_LINE
+    return body
+
+
+def uptime() -> str:
+    m = int(time.time() - STARTED) // 60
+    return f"{m // 1440}d {m // 60 % 24}h {m % 60}m" if m >= 1440 else f"{m // 60}h {m % 60}m"
+
+
 def bar(done: int, total: int, width: int = 18) -> str:
     filled = round(width * done / total) if total else width
     return "▓" * filled + "░" * (width - filled)
@@ -454,7 +496,14 @@ HELP = (
     "⏸ Pause, ▶️ Resume and ⏹ Stop. One email at a time, about 45s apart.\n\n"
     "<b>Safety</b>: nobody is emailed twice (sent log), only you can use this bot, passwords and codes are "
     "deleted from the chat and stored encrypted.\n\n"
-    "<b>Commands</b>: /start menu · /new campaign · /status · /log · /accounts · /settings · /about · /cancel · /help"
+    "<b>Settings</b>: gap between emails, max per campaign, daily limit, name, reply-to, signature, "
+    "test address, opt-out line, log after each campaign.\n\n"
+    "<b>Commands</b>\n"
+    "/new start a campaign · /status live progress · /pause /resume /stop\n"
+    "/template see or replace the template · /testmail send yourself a test\n"
+    "/stats totals · /log sent log · /accounts email login · /settings\n"
+    "/dashboard web dashboard · /backup save a backup now · /id your Telegram ID\n"
+    "/ping is it alive · /about version · /cancel · /help"
 )
 
 
@@ -794,13 +843,30 @@ async def show_settings(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     s = STORE.state
     name = esc(acc.get("from_name") or "(not set)") if acc else "-"
     reply = esc(acc.get("reply_to") or "(same as sender)") if acc else "-"
-    text = (f"<b>⚙️ Settings</b>\nGap between emails: <b>{s['delay']}s</b> (random ±30%)\n"
-            f"Most emails per campaign: <b>{s['max']}</b>\nName shown: <b>{name}</b>\nReply-to: <b>{reply}</b>")
+    test_to = esc(s.get("test_to") or (acc.get("from_email") if acc else "") or "-")
+    sig = esc((s.get("signature") or "(none)").splitlines()[0][:40])
+    on = lambda v: "On" if v else "Off"
+    daily = f"{s['daily']} a day" if s.get("daily") else "no limit"
+    left = daily_left()
+    text = ("<b>⚙️ Settings</b>\n"
+            f"Gap between emails: <b>{s['delay']}s</b> (random ±30%)\n"
+            f"Most emails per campaign: <b>{s['max']}</b>\n"
+            f"Daily limit: <b>{daily}</b>" + (f" · {left} left today" if left is not None else "") + "\n"
+            f"Name shown: <b>{name}</b>\nReply-to: <b>{reply}</b>\n"
+            f"Test emails go to: <b>{test_to}</b>\n"
+            f"Signature: <b>{sig}</b>\n"
+            f"Opt-out line at the end: <b>{on(s.get('opt_out'))}</b>\n"
+            f"Send me the log after each campaign: <b>{on(s.get('log_after', True))}</b>")
     rows = [[(f"{'✓ ' if s['delay'] == d else ''}{d}s", f"delay:{d}") for d in (15, 30, 45, 60, 90)],
-            [(f"{'✓ ' if s['max'] == m else ''}max {m}", f"max:{m}") for m in (10, 25, 50, 100)]]
+            [(f"{'✓ ' if s['max'] == m else ''}max {m}", f"max:{m}") for m in (10, 25, 50, 100)],
+            [(f"{'✓ ' if (s.get('daily') or 0) == m else ''}{'no daily limit' if not m else f'{m}/day'}", f"daily:{m}")
+             for m in (0, 20, 50, 100)]]
     if acc and not acc.get("env"):
         rows.append([("✏️ Name shown", "setname"), ("✏️ Reply-to", "setreply")])
-    rows.append([("📝 Saved template", "tplshow"), ("⬅️ Menu", "menu")])
+    rows.append([("✏️ Signature", "setsig"), ("📧 Test address", "settest")])
+    rows.append([(f"✋ Opt-out line: {on(s.get('opt_out'))}", "toggle:opt_out")])
+    rows.append([(f"📋 Log after campaign: {on(s.get('log_after', True))}", "toggle:log_after")])
+    rows.append([("📝 Template", "tplshow"), ("⬅️ Menu", "menu")])
     await say(update, text, kb(*rows), edit=True)
 
 
@@ -934,7 +1000,7 @@ async def use_template(update: Update, ctx, subj: str, body: str, save: bool):
         s, m1 = mm.render(subj, vals)
         b, m2 = mm.render(body, vals)
         miss = sorted(set(m1 + m2))
-        (skipped.append((r.email, miss)) if miss else jobs.append((r, mm.one_line(s), b)))
+        (skipped.append((r.email, miss)) if miss else jobs.append((r, mm.one_line(s), finish_body(b))))
     d["jobs"], d["skipped"], d["i"] = jobs, skipped, 0
     ctx.user_data["await"] = None
     if not jobs:
@@ -964,18 +1030,24 @@ async def show_preview(update: Update, ctx, edit=True):
 
 async def show_ready(update: Update, ctx, edit=True):
     d = ctx.user_data["draft"]
-    n = min(len(d["jobs"]), STORE.state["max"])
+    n = campaign_size(len(d["jobs"]))
     mins = n * STORE.state["delay"] / 60
     acc = STORE.active
-    later = f"\n{len(d['jobs']) - n} more will wait for the next campaign (max {STORE.state['max']})." \
-        if len(d["jobs"]) > n else ""
+    left = daily_left()
+    if n == 0:
+        return await say(update, f"⛔ Today's limit of <b>{STORE.state['daily']}</b> emails is used up. "
+                                  "Send the rest tomorrow, or change the daily limit in ⚙️ Settings.",
+                         kb([("⚙️ Settings", "settings")], [("⬅️ Menu", "menu")]), edit=edit)
+    later = f"\n{len(d['jobs']) - n} more will wait for the next campaign." if len(d["jobs"]) > n else ""
+    if left is not None:
+        later += f"\nDaily limit: {STORE.state['daily']} · left today: {left}."
     warn = ""
     if FREE_PLAN and mins > 12:
         warn = ("\n\n⚠️ On Render's free plan the bot may be put to sleep after 15 minutes with no messages from you. "
                 "Lower the gap or the max in Settings, or keep chatting with the bot while it sends.")
     await say(update, f"<b>Ready</b>\n<b>{n}</b> email(s) from <b>{esc(acc['from_email'])}</b>, about "
                       f"{STORE.state['delay']}s apart (~{mins:.0f} min).{later}{warn}",
-              kb([("🧪 Send a test to me", "test")], [(f"🚀 Send to {n}", "send1")], [("✖ Cancel", "menu")]),
+              kb([("🧪 Send a test", "test")], [(f"🚀 Send to {n}", "send1")], [("✖ Cancel", "menu")]),
               edit=edit)
 
 
@@ -1046,8 +1118,14 @@ async def run_campaign(app: Application, chat_id: int, acc: dict, jobs: list):
 
     sender = make_sender(acc)
     cfg = smtp_cfg(acc)
+    limit = int(STORE.state.get("daily") or 0)
+    today = sent_since(0)
     try:
         for i, (r, subj, body) in enumerate(jobs):
+            if limit and today >= limit:
+                c["stop"] = True
+                c["note"] = f"Daily limit of {limit} reached. The rest can go tomorrow."
+                break
             if not c["resume"].is_set():
                 c["note"] = "Paused. Tap Resume to carry on."
                 await refresh(force=True)
@@ -1060,6 +1138,7 @@ async def run_campaign(app: Application, chat_id: int, acc: dict, jobs: list):
             try:
                 await asyncio.to_thread(sender.send, mm.build_message(cfg, r.email, subj, body, []))
                 c["ok"] += 1
+                today += 1
                 c["recent"].append(f"✅ {esc(r.email)}")
                 status, detail = "sent", ""
             except smtplib.SMTPAuthenticationError:
@@ -1083,14 +1162,17 @@ async def run_campaign(app: Application, chat_id: int, acc: dict, jobs: list):
                     await asyncio.sleep(min(1.0, left))
         if c["state"] == "running" or c["state"] == "paused":
             c["state"] = "stopped" if c["stop"] else "done"
-            c["note"] = "Stopped. Everyone not reached can be emailed in a new campaign." if c["stop"] else ""
+            if c["stop"] and "Daily limit" not in c.get("note", ""):
+                c["note"] = "Stopped. Everyone not reached can be emailed in a new campaign."
+            elif not c["stop"]:
+                c["note"] = ""
     except Exception as ex:
         log.exception("campaign crashed")
         c["state"], c["note"] = "error", f"{type(ex).__name__}: {ex}"
     finally:
         sender.close()
         await refresh(force=True)
-        if LOG.exists():
+        if LOG.exists() and STORE.state.get("log_after", True):
             await app.bot.send_document(chat_id, LOG.open("rb"), filename="sent_log.csv",
                                         caption=f"Campaign over: {c['ok']} sent, {c['fail']} failed."
                                         + ("\nKeep this file: on a free server the log is lost when it restarts. "
@@ -1158,14 +1240,32 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         STORE.state["max"] = int(data[4:])
         STORE.save()
         return await _settings(update, ctx)
-    if data in ("setname", "setreply"):
+    if data.startswith("daily:"):
+        STORE.state["daily"] = int(data[6:])
+        STORE.save()
+        return await _settings(update, ctx)
+    if data.startswith("toggle:") and data[7:] in ("opt_out", "log_after"):
+        key = data[7:]
+        STORE.state[key] = not STORE.state.get(key, key == "log_after")
+        STORE.save()
+        return await _settings(update, ctx)
+    if data in ("setname", "setreply", "setsig", "settest"):
         ctx.user_data["await"] = data
-        return await say(update, "Send the name people should see." if data == "setname"
-                         else "Send the reply-to address, or <code>-</code> to clear it.", kb([("✖ Cancel", "settings")]))
+        ask_for = {
+            "setname": "Send the name people should see, e.g. <code>Aditya Wagh</code>.",
+            "setreply": "Send the reply-to address, or <code>-</code> to clear it.",
+            "setsig": "Send your signature (it can be several lines). It's added to the end of every email. "
+                      "Send <code>-</code> to remove it.",
+            "settest": "Send the address test emails should go to, or <code>-</code> to use your sending address.",
+        }[data]
+        return await say(update, ask_for, kb([("✖ Cancel", "settings")]))
+    if data == "tplreplace":
+        ctx.user_data["await"] = "tplreplace"
+        return await say(update, "Send the new template as a message or a .txt file. First line "
+                                 "<code>Subject: ...</code>, then a blank line, then the body.",
+                         kb([("✖ Cancel", "menu")]))
     if data == "tplshow":
-        txt = TEMPLATE.read_text(encoding="utf-8") if TEMPLATE.exists() else "(none yet)"
-        return await say(update, f"<b>Saved template</b>\n\n{esc(txt[:3500])}", kb([("⬅️ Settings", "settings")]),
-                         edit=True)
+        return await say(update, template_text(), template_kb(), edit=True)
     if data == "log":
         return await _log(update, ctx)
     if data == "logimport":
@@ -1198,19 +1298,21 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return await show_ready(update, ctx)
     if data == "test":
         ctx.user_data["await"] = "test_to"
-        default = STORE.active["from_email"] if STORE.active else ""
+        default = STORE.state.get("test_to") or (STORE.active["from_email"] if STORE.active else "")
         return await say(update, "Send the address for the test, or tap below.",
                          kb([(f"Send to {default}"[:60], "testme")], [("✖ Cancel", "menu")]))
     if data == "testme":
-        return await send_test(update, ctx, STORE.active["from_email"])
+        return await send_test(update, ctx, STORE.state.get("test_to") or STORE.active["from_email"])
     if data == "send1":
-        n = min(len(d["jobs"]), STORE.state["max"])
+        n = campaign_size(len(d["jobs"]))
+        if n == 0:
+            return await show_ready(update, ctx)
         return await say(update, f"⚠️ Send to <b>{n}</b> people now? This can't be undone.",
                          kb([(f"Yes, send {n}", "send2")], [("✖ No", "menu")]), edit=True)
     if data == "send2":
         if CAMPAIGN.get("task") and not CAMPAIGN["task"].done():
             return await say(update, "A campaign is already running.", kb([("📊 Status", "status")]), edit=True)
-        jobs = d["jobs"][:STORE.state["max"]]
+        jobs = d["jobs"][:campaign_size(len(d["jobs"]))]
         acc = STORE.active
         if not acc:
             return await say(update, "No account signed in.", main_kb(), edit=True)
@@ -1223,23 +1325,31 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     # live controls
     if data in ("pause", "resume", "stop"):
         c = CAMPAIGN
-        if not c.get("task") or c["task"].done():
+        if not campaign_control(data):
             return await say(update, "No campaign is running.", main_kb())
-        if data == "pause":
-            c["resume"].clear()
-            c["state"], c["note"] = "paused", "Pausing after the current email..."
-        elif data == "resume":
-            c["state"], c["note"] = "running", "Resuming..."
-            c["resume"].set()
-        else:
-            c["stop"] = True
-            c["note"] = "Stopping after the current email..."
-            c["resume"].set()
         try:
             await update.callback_query.edit_message_text(progress_text(c), parse_mode=ParseMode.HTML,
                                                           reply_markup=progress_kb(c))
         except BadRequest:
             pass
+
+
+def campaign_control(action: str) -> bool:
+    """Pause, resume or stop the running campaign. False if nothing is running."""
+    c = CAMPAIGN
+    if not c.get("task") or c["task"].done():
+        return False
+    if action == "pause":
+        c["resume"].clear()
+        c["state"], c["note"] = "paused", "Pausing after the current email..."
+    elif action == "resume":
+        c["state"], c["note"] = "running", "Resuming..."
+        c["resume"].set()
+    else:
+        c["stop"] = True
+        c["note"] = "Stopping after the current email..."
+        c["resume"].set()
+    return True
 
 
 # plain (unwrapped) versions used from the button router, which is already authorised
@@ -1304,6 +1414,27 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not to:
             return await say(update, "That's not a valid email address.")
         return await send_test(update, ctx, to)
+    if waiting == "tplreplace":
+        t = parse_template_text(text)
+        if not t:
+            return await say(update, "The first line must start with <code>Subject:</code>. Try again.")
+        TEMPLATE.write_text(f"Subject: {t[0]}\n\n{t[1]}\n", encoding="utf-8")
+        ctx.user_data["await"] = None
+        return await say(update, "✅ Template saved.\n\n" + template_text(), template_kb())
+    if waiting == "settest":
+        clear = text.strip() == "-"
+        to = "" if clear else mm.clean_email(text)
+        if not clear and not to:
+            return await say(update, "That's not a valid email address. Try again, or send <code>-</code>.")
+        STORE.state["test_to"] = to
+        STORE.save()
+        ctx.user_data["await"] = None
+        return await say(update, "✅ Saved.", kb([("⚙️ Settings", "settings"), ("⬅️ Menu", "menu")]))
+    if waiting == "setsig":
+        STORE.state["signature"] = "" if text.strip() == "-" else text.strip()[:1000]
+        STORE.save()
+        ctx.user_data["await"] = None
+        return await say(update, "✅ Saved.", kb([("⚙️ Settings", "settings"), ("⬅️ Menu", "menu")]))
     if waiting in ("setname", "setreply"):
         acc = STORE.active
         if acc and not acc.get("env"):
@@ -1350,13 +1481,14 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         except Exception:
             pass
         return await google_got_client(update, ctx, data)
-    if waiting not in ("contacts", "template", "importlog"):
+    if waiting not in ("contacts", "template", "tplreplace", "importlog"):
         if suffix in mm.READERS and STORE.active:  # a file sent from the menu starts a campaign
             ctx.user_data["draft"] = {}
             waiting = "contacts"
         else:
             return await say(update, "Tap ✉️ New campaign first, then send the file.", main_kb())
-    allowed = {"contacts": set(mm.READERS), "template": {".txt"}, "importlog": {".csv"}}[waiting]
+    allowed = {"contacts": set(mm.READERS), "template": {".txt"}, "tplreplace": {".txt"},
+               "importlog": {".csv"}}[waiting]
     if suffix not in allowed:
         return await say(update, f"I need one of: {', '.join(sorted(allowed))}")
     tmp = Path(tempfile.mkdtemp(prefix="mm_"))
@@ -1376,6 +1508,13 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 r.source = r.source.replace("upload" + suffix, doc.file_name or "file")
             await note.delete()
             await got_contacts(update, ctx, recs)
+        elif waiting == "tplreplace":
+            t = parse_template_text(path.read_text(encoding="utf-8", errors="replace"))
+            if not t:
+                return await say(update, "The first line must start with <code>Subject:</code>.")
+            TEMPLATE.write_text(f"Subject: {t[0]}\n\n{t[1]}\n", encoding="utf-8")
+            ctx.user_data["await"] = None
+            await say(update, "✅ Template saved.\n\n" + template_text(), template_kb())
         elif waiting == "template":
             t = parse_template_text(path.read_text(encoding="utf-8", errors="replace"))
             if not t:
@@ -1388,6 +1527,131 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await import_log(update, ctx, path)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+
+# ---- Extra commands ----
+
+async def cmd_id(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """/id works for everyone: it only shows the sender their own IDs."""
+    u, ch = update.effective_user, update.effective_chat
+    role = "owner of this bot" if u and u.id in owners() else ("not paired yet" if not owners() else "not the owner")
+    await ch.send_message(
+        f"🆔 <b>Your Telegram user ID</b>: <code>{u.id if u else '?'}</code>\n"
+        f"Chat ID: <code>{ch.id}</code>\nUsername: {esc('@' + u.username) if u and u.username else '(none)'}\n"
+        f"You are: {role}\n\n<i>Use the user ID for ALLOWED_USER_IDS.</i>", parse_mode=ParseMode.HTML)
+
+
+@authorised
+async def cmd_ping(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    from web import RUNNER
+    t0 = time.perf_counter()
+    msg = await update.effective_chat.send_message("🏓 Pong...")
+    ms = (time.perf_counter() - t0) * 1000
+    running = CAMPAIGN.get("task") and not CAMPAIGN["task"].done()
+    await msg.edit_text(f"🏓 <b>Pong</b> · {ms:.0f} ms\nUp for {uptime()} on {esc(host_name())} ({esc(RUNNER.mode)})\n"
+                        f"Campaign: {'running' if running else 'none'}", parse_mode=ParseMode.HTML)
+
+
+async def _control_cmd(update: Update, action: str):
+    if not campaign_control(action):
+        return await say(update, "No campaign is running.", main_kb())
+    await say(update, progress_text(CAMPAIGN), progress_kb(CAMPAIGN))
+
+
+@authorised
+async def cmd_pause(update, ctx):
+    await _control_cmd(update, "pause")
+
+
+@authorised
+async def cmd_resume(update, ctx):
+    await _control_cmd(update, "resume")
+
+
+@authorised
+async def cmd_stop(update, ctx):
+    await _control_cmd(update, "stop")
+
+
+def template_text() -> str:
+    if not TEMPLATE.exists():
+        return "<b>📝 Template</b>\nNo saved template yet."
+    txt = TEMPLATE.read_text(encoding="utf-8")
+    extra = []
+    if STORE.state.get("signature"):
+        extra.append("signature")
+    if STORE.state.get("opt_out"):
+        extra.append("opt-out line")
+    note = f"\n\n<i>Also added to every email: {', '.join(extra)} (⚙️ Settings).</i>" if extra else ""
+    return f"<b>📝 Saved template</b>\n\n{esc(txt[:3300])}{note}"
+
+
+def template_kb() -> Kb:
+    return kb([("✍️ Replace it", "tplreplace")], [("✉️ New campaign", "new"), ("⬅️ Menu", "menu")])
+
+
+@authorised
+async def cmd_template(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await say(update, template_text(), template_kb())
+
+
+@authorised
+async def cmd_testmail(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """/testmail [address]: check the sending account with a short email."""
+    acc = STORE.active
+    if not acc:
+        return await say(update, "First sign in under 👤 Accounts.", kb([("👤 Accounts", "accounts")]))
+    to = mm.clean_email(ctx.args[0]) if ctx.args else (STORE.state.get("test_to") or acc.get("from_email"))
+    if not to:
+        return await say(update, "Usage: <code>/testmail you@example.com</code>")
+    note = await say(update, f"⏳ Sending a test email to {esc(to)}...")
+    body = finish_body("This is a test email from Mirage.\nIf you can read this, your sending account works.\n\n"
+                       f"Sent {datetime.now().strftime('%d %b %Y, %H:%M')} from {host_name()}.")
+
+    def go():
+        s = make_sender(acc)
+        try:
+            s.send(mm.build_message(smtp_cfg(acc), to, "Mirage test email", body, []))
+        finally:
+            s.close()
+    try:
+        await asyncio.to_thread(go)
+        await note.edit_text(f"✅ Sent to {esc(to)} from {esc(acc_label(acc))}. Check the inbox and spam.",
+                             parse_mode=ParseMode.HTML)
+    except Exception as ex:
+        await note.edit_text(f"❌ {esc(type(ex).__name__)}: {esc(ex)}", parse_mode=ParseMode.HTML)
+
+
+@authorised
+async def cmd_stats(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    ok, bad = log_stats()
+    left = daily_left()
+    c = CAMPAIGN
+    last = f"\nLast campaign: {c['ok']} sent, {c['fail']} failed ({c['state']})" if c.get("state") else ""
+    await say(update, "<b>📈 Stats</b>\n"
+                      f"Today: <b>{sent_since(0)}</b> sent" + (f" · {left} left of your daily limit" if left is not None else "")
+              + f"\nLast 7 days: <b>{sent_since(6)}</b> sent\nAll time: <b>{ok}</b> sent · {bad} failed{last}",
+              kb([("📋 Sent log", "log"), ("⬅️ Menu", "menu")]))
+
+
+@authorised
+async def cmd_dashboard(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    url = dashboard_url()
+    if not url:
+        return await say(update, f"This copy of Mirage runs on {esc(host_name())} without a public address, so the "
+                                 f"dashboard is only on that machine: <code>http://localhost:{PORT}</code>")
+    await say(update, f"🌐 Your dashboard: {esc(url)}", Kb([[Btn("🌐 Open dashboard", url=url)]]))
+
+
+@authorised
+async def cmd_backup(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    import backup
+    if not backup.enabled():
+        return await say(update, f"Backup is off here. {esc(backup.why_off())}")
+    sent = await backup.save(ctx.bot, force=True)
+    await say(update, "🔒 Backup saved and pinned in this chat." if sent
+              else f"❌ Backup failed: {esc(backup.STATE.get('note', ''))}")
 
 
 @authorised
@@ -1453,6 +1717,17 @@ def build_app(request=None, token: str | None = None) -> Application:
     app.add_handler(CommandHandler("accounts", show_accounts))
     app.add_handler(CommandHandler("settings", show_settings))
     app.add_handler(CommandHandler("cancel", cmd_cancel))
+    app.add_handler(CommandHandler("id", cmd_id))
+    app.add_handler(CommandHandler("ping", cmd_ping))
+    app.add_handler(CommandHandler("pause", cmd_pause))
+    app.add_handler(CommandHandler("resume", cmd_resume))
+    app.add_handler(CommandHandler("stop", cmd_stop))
+    app.add_handler(CommandHandler("template", cmd_template))
+    app.add_handler(CommandHandler(["testmail", "test"], cmd_testmail))
+    app.add_handler(CommandHandler("stats", cmd_stats))
+    app.add_handler(CommandHandler("dashboard", cmd_dashboard))
+    app.add_handler(CommandHandler("backup", cmd_backup))
+    app.add_handler(CommandHandler("version", cmd_about))
     app.add_handler(CallbackQueryHandler(on_template_choice, pattern=r"^tplsave:"))
     app.add_handler(CallbackQueryHandler(on_button))
     app.add_handler(MessageHandler(filters.Document.ALL, on_document))
@@ -1467,11 +1742,25 @@ def build_app(request=None, token: str | None = None) -> Application:
 async def set_commands(app: Application):
     from telegram import BotCommand
     await app.bot.set_my_commands([
-        BotCommand("start", "Main menu"), BotCommand("new", "New email campaign"),
-        BotCommand("status", "Live status"), BotCommand("log", "Download the sent log"),
-        BotCommand("accounts", "Sign in / switch account"), BotCommand("settings", "Speed, name, reply-to"),
-        BotCommand("cancel", "Cancel what you're doing"), BotCommand("help", "What Mirage can do"),
-        BotCommand("about", "Version, dashboard link, where it runs")])
+        BotCommand("start", "Main menu"),
+        BotCommand("new", "New email campaign"),
+        BotCommand("status", "Live progress of the campaign"),
+        BotCommand("pause", "Pause sending"),
+        BotCommand("resume", "Resume sending"),
+        BotCommand("stop", "Stop sending"),
+        BotCommand("template", "See or replace your email template"),
+        BotCommand("testmail", "Send yourself a test email"),
+        BotCommand("stats", "Sent today, this week, all time"),
+        BotCommand("log", "Download the sent log"),
+        BotCommand("accounts", "Sign in / switch email account"),
+        BotCommand("settings", "Speed, daily limit, signature and more"),
+        BotCommand("dashboard", "Open the web dashboard"),
+        BotCommand("backup", "Save a backup to this chat now"),
+        BotCommand("id", "Show your Telegram user ID"),
+        BotCommand("ping", "Check the bot is alive"),
+        BotCommand("about", "Version and where it runs"),
+        BotCommand("help", "Everything Mirage can do"),
+        BotCommand("cancel", "Cancel what you're doing")])
     await setup_profile(app)
 
 
