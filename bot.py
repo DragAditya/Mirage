@@ -323,9 +323,31 @@ def kb(*rows) -> Kb:
     return Kb([[Btn(t, callback_data=d) for t, d in row] for row in rows])
 
 
-MAIN_KB = kb([("✉️ New campaign", "new"), ("📊 Status", "status")],
-             [("👤 Accounts", "accounts"), ("⚙️ Settings", "settings")],
-             [("📋 Sent log", "log"), ("❓ Help", "help")])
+def host_name() -> str:
+    e = os.environ
+    for key, name in (("RENDER", "Render"), ("KOYEB_PUBLIC_DOMAIN", "Koyeb"), ("RAILWAY_PUBLIC_DOMAIN", "Railway"),
+                      ("FLY_APP_NAME", "Fly.io"), ("SPACE_HOST", "Hugging Face")):
+        if e.get(key):
+            return name
+    return "a server" if public_url() else "your computer"
+
+
+def dashboard_url() -> str:
+    """The web dashboard's address, when this copy of Mirage has a public one."""
+    return public_url()
+
+
+def main_kb() -> Kb:
+    rows = [[Btn("✉️ New campaign", callback_data="new"), Btn("📊 Status", callback_data="status")],
+            [Btn("👤 Accounts", callback_data="accounts"), Btn("⚙️ Settings", callback_data="settings")],
+            [Btn("📋 Sent log", callback_data="log"), Btn("❓ Help", callback_data="help")]]
+    last = [Btn("ℹ️ About", callback_data="about")]
+    if dashboard_url():
+        last.insert(0, Btn("🌐 Dashboard", url=dashboard_url()))
+    rows.append(last)
+    return Kb(rows)
+
+
 BACK_KB = kb([("⬅️ Menu", "menu")])
 
 
@@ -387,7 +409,7 @@ def menu_text() -> str:
 @authorised
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ctx.user_data.clear()
-    await say(update, menu_text(), MAIN_KB)
+    await say(update, menu_text(), main_kb())
 
 
 async def cmd_start_or_pair(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -421,17 +443,89 @@ async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 HELP = (
-    "<b>How it works</b>\n"
-    "1. <b>Accounts</b>: sign in once (Gmail app password, Outlook, Yahoo, Zoho, any SMTP, or a Brevo / SendGrid API key).\n"
-    "2. <b>New campaign</b>: send a file (xlsx, csv, docx, pdf, txt, html) or paste contacts like "
-    "<code>Ambak, info@ambak.com, https://ambak.com</code>.\n"
-    "3. Review who gets it, choose the email, page through the preview.\n"
-    "4. Send a test to yourself, then send to everyone. You get a live progress card with Pause, Resume and Stop.\n\n"
-    "<b>Template</b>: first line <code>Subject: ...</code>, blank line, then the body. "
-    "<code>{Company}</code>, <code>{Website}</code>, <code>{email}</code> and any column name from your file are filled in.\n\n"
-    "<b>Commands</b>: /start menu · /new campaign · /status · /log · /accounts · /settings · /cancel · /help\n\n"
-    "Anyone already in the sent log is skipped, so nobody is emailed twice."
+    "<b>❓ What Mirage can do</b>\n\n"
+    "<b>Contacts</b>: send a file (<code>.xlsx .csv .docx .pdf .txt .html</code>) or paste lines like "
+    "<code>Ambak, info@ambak.com, https://ambak.com</code>. Duplicates and fake addresses are dropped.\n\n"
+    "<b>Email accounts</b>: 🔐 Sign in with Google (works on free hosts) · Gmail, Outlook, Yahoo, Zoho or any SMTP "
+    "with an app password · Brevo or SendGrid API key.\n\n"
+    "<b>Template</b>: first line <code>Subject: ...</code>, blank line, then the body. <code>{Company}</code>, "
+    "<code>{Website}</code>, <code>{email}</code> and any column from your file are filled in per person.\n\n"
+    "<b>Sending</b>: preview every email with ◀ ▶, send a test to yourself, then send. Live progress with "
+    "⏸ Pause, ▶️ Resume and ⏹ Stop. One email at a time, about 45s apart.\n\n"
+    "<b>Safety</b>: nobody is emailed twice (sent log), only you can use this bot, passwords and codes are "
+    "deleted from the chat and stored encrypted.\n\n"
+    "<b>Commands</b>: /start menu · /new campaign · /status · /log · /accounts · /settings · /about · /cancel · /help"
 )
+
+
+
+def about_text() -> str:
+    from web import RUNNER
+    mode = {"webhook": "webhook", "polling": "polling"}.get(RUNNER.mode, RUNNER.mode)
+    acc = STORE.active
+    ok, bad = log_stats()
+    where = host_name()
+    lines = [f"<b>📬 Mirage</b> v{mm.__version__}",
+             "Personalised email, one at a time, from Telegram, your terminal or a server.", "",
+             f"<b>Running on</b>: {esc(where)} ({esc(mode)})"]
+    if dashboard_url():
+        lines.append(f"<b>Dashboard</b>: {esc(dashboard_url())}")
+    lines += [f"<b>Sending from</b>: {esc(acc_label(acc)) if acc else 'no account yet'}",
+              f"<b>Sent so far</b>: {ok} · failed {bad}"]
+    try:
+        import backup
+        if backup.enabled():
+            lines.append("<b>Backup</b>: encrypted, pinned in this chat")
+    except Exception:
+        pass
+    lines += ["", f"Open source: {mm.REPO_URL}"]
+    return "\n".join(lines)
+
+
+def about_kb() -> Kb:
+    rows = []
+    if dashboard_url():
+        rows.append([Btn("🌐 Open dashboard", url=dashboard_url())])
+    rows.append([Btn("⭐ GitHub", url=mm.REPO_URL), Btn("❓ Help", callback_data="help")])
+    rows.append([Btn("⬅️ Menu", callback_data="menu")])
+    return Kb(rows)
+
+
+@authorised
+async def cmd_about(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await say(update, about_text(), about_kb(), edit=bool(update.callback_query))
+
+
+BOT_DESCRIPTION = (
+    "Mirage sends personalised emails, one at a time, from your Gmail or any email account.\n\n"
+    "• Send a spreadsheet, Word file, PDF or a pasted list\n"
+    "• Each person gets their own email with their name filled in\n"
+    "• Preview, test, then send with live progress, pause and stop\n"
+    "• Nobody gets the same email twice\n\n"
+    "This is a private bot: it only answers its owner. Tap Start to begin."
+)
+BOT_SHORT = "Personalised email from Telegram: upload a list, preview, send one by one."
+
+
+async def setup_profile(app: Application):
+    """Description, short description and logo, set once so the bot looks right in Telegram."""
+    b = app.bot
+    try:
+        if (await b.get_my_description()).description != BOT_DESCRIPTION:
+            await b.set_my_description(BOT_DESCRIPTION)
+        if (await b.get_my_short_description()).short_description != BOT_SHORT:
+            await b.set_my_short_description(BOT_SHORT)
+    except Exception as ex:
+        log.info("Couldn't set the bot description: %s", ex)
+    try:
+        photos = await b.get_user_profile_photos(b.id, limit=1)
+        avatar = HERE / "assets" / "telegram-avatar.jpg"
+        if photos.total_count == 0 and avatar.exists():  # never replace a photo you chose yourself
+            from telegram import InputProfilePhotoStatic
+            await b.set_my_profile_photo(InputProfilePhotoStatic(avatar.read_bytes()))
+            log.info("Set the Mirage logo as the bot's profile photo")
+    except Exception as ex:
+        log.info("Couldn't set the bot photo: %s", ex)
 
 
 # ---- Accounts ----
@@ -545,7 +639,7 @@ async def wizard_input(update: Update, ctx, text: str):
         kept = "saved (encrypted)"
         await msg.edit_text(f"✅ Signed in as <b>{esc(acc_label(acc))}</b>, login {kept}.\n"
                             "Set the name people see under ⚙️ Settings.",
-                            parse_mode=ParseMode.HTML, reply_markup=MAIN_KB)
+                            parse_mode=ParseMode.HTML, reply_markup=main_kb())
         return
     w["steps"].pop(0)
     await ask_wizard_step(update, ctx)
@@ -653,7 +747,7 @@ async def google_got_code(update: Update, ctx, text: str):
     err = await asyncio.to_thread(check_account, acc)
     if err:
         STORE.secrets.pop(acc["id"], None)
-        return await note.edit_text(f"❌ {esc(err)}", parse_mode=ParseMode.HTML, reply_markup=MAIN_KB)
+        return await note.edit_text(f"❌ {esc(err)}", parse_mode=ParseMode.HTML, reply_markup=main_kb())
     STORE.add(acc, secret)
     ctx.user_data.pop("google", None)
     ctx.user_data.pop("await", None)
@@ -672,7 +766,7 @@ async def google_got_code(update: Update, ctx, text: str):
 async def google_env_values(update: Update, ctx):
     acc = STORE.active
     if not acc or acc["kind"] != "gmail":
-        return await say(update, "Sign in with Google first.", MAIN_KB)
+        return await say(update, "Sign in with Google first.", main_kb())
     g = json.loads(STORE.secrets.get(acc["id"], "{}"))
     text = ("<b>Add these in your host's Environment settings</b> (Render: your service → Environment). "
             "This message deletes itself in 2 minutes.\n\n"
@@ -744,7 +838,7 @@ async def import_log(update: Update, ctx, path: Path):
             mm.log_row(LOG, {k: r.get(k, "") for k in mm.LOG_FIELDS} | {"email": e})
             have.add(e)
             added += 1
-    await say(update, f"📥 Imported {added} sent address(es). They'll be skipped from now on.", MAIN_KB)
+    await say(update, f"📥 Imported {added} sent address(es). They'll be skipped from now on.", main_kb())
 
 
 # --------------------------------------------------------------------------
@@ -804,7 +898,7 @@ async def got_contacts(update: Update, ctx, recs: list[mm.Record]):
     text = (f"<b>Step 2 · Review</b>\nFound <b>{len(recs)}</b> · already emailed <b>{len(recs) - len(fresh)}</b> (↩️, "
             f"skipped) · new <b>{len(fresh)}</b>\n\n" + "\n".join(lines) + more)
     if not fresh:
-        return await say(update, text + "\n\nEveryone here has already been emailed.", MAIN_KB)
+        return await say(update, text + "\n\nEveryone here has already been emailed.", main_kb())
     await say(update, text, kb([(f"✅ Continue with {len(fresh)}", "review_ok")],
                                [("🚫 Leave some out", "exclude")], [("✖ Cancel", "menu")]))
 
@@ -844,7 +938,7 @@ async def use_template(update: Update, ctx, subj: str, body: str, save: bool):
     d["jobs"], d["skipped"], d["i"] = jobs, skipped, 0
     ctx.user_data["await"] = None
     if not jobs:
-        return await say(update, "Every contact is missing a value for a {placeholder} in that template.", MAIN_KB)
+        return await say(update, "Every contact is missing a value for a {placeholder} in that template.", main_kb())
     await show_preview(update, ctx, edit=False)
 
 
@@ -1014,9 +1108,11 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     if data == "menu":
         ctx.user_data.pop("await", None)
-        return await say(update, menu_text(), MAIN_KB, edit=True)
+        return await say(update, menu_text(), main_kb(), edit=True)
     if data == "help":
         return await say(update, HELP, BACK_KB, edit=True)
+    if data == "about":
+        return await say(update, about_text(), about_kb(), edit=True)
     if data == "new":
         return await _new(update, ctx)
     if data == "status":
@@ -1041,7 +1137,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return await say(update, "That account needs signing in again: remove it and add it.", BACK_KB, edit=True)
         STORE.state["active"] = aid
         STORE.save()
-        return await say(update, menu_text(), MAIN_KB, edit=True)
+        return await say(update, menu_text(), main_kb(), edit=True)
     if data.startswith("acctest:"):
         a = next((x for x in STORE.accounts if x["id"] == data[8:]), None)
         if a:
@@ -1079,7 +1175,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     # campaign steps
     if not d and data in ("review_ok", "exclude", "pv:prev", "pv:next", "pv:ok", "test", "testme", "send1", "send2") \
             or data.startswith("tpl:") and not d:
-        return await say(update, "That draft has expired. Start a new campaign.", MAIN_KB, edit=True)
+        return await say(update, "That draft has expired. Start a new campaign.", main_kb(), edit=True)
     if data == "review_ok":
         return await ask_template(update, ctx)
     if data == "exclude":
@@ -1117,7 +1213,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         jobs = d["jobs"][:STORE.state["max"]]
         acc = STORE.active
         if not acc:
-            return await say(update, "No account signed in.", MAIN_KB, edit=True)
+            return await say(update, "No account signed in.", main_kb(), edit=True)
         await say(update, f"🚀 Starting: {len(jobs)} email(s).", edit=True)
         ctx.user_data.pop("draft", None)
         CAMPAIGN["task"] = ctx.application.create_task(
@@ -1128,7 +1224,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if data in ("pause", "resume", "stop"):
         c = CAMPAIGN
         if not c.get("task") or c["task"].done():
-            return await say(update, "No campaign is running.", MAIN_KB)
+            return await say(update, "No campaign is running.", main_kb())
         if data == "pause":
             c["resume"].clear()
             c["state"], c["note"] = "paused", "Pausing after the current email..."
@@ -1161,7 +1257,7 @@ async def _status(update, ctx, edit=False):
         last = f"\nLast campaign: {c['ok']} sent, {c['fail']} failed ({c['state']})."
     acc = STORE.active
     await say(update, f"<b>📊 Status</b>\nNothing sending right now.{last}\nAll time: {ok} sent, {bad} failed.\n"
-                      f"Account: {esc(acc_label(acc)) if acc else 'none'}", MAIN_KB, edit=edit)
+                      f"Account: {esc(acc_label(acc)) if acc else 'none'}", main_kb(), edit=edit)
 
 
 async def _accounts(update, ctx):
@@ -1222,14 +1318,14 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if mm.find_emails(text) and STORE.active:
         ctx.user_data["draft"] = {}
         return await got_contacts(update, ctx, parse_pasted(text))
-    await say(update, menu_text(), MAIN_KB)
+    await say(update, menu_text(), main_kb())
 
 
 @authorised
 async def on_template_choice(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     t = ctx.user_data.pop("pending_tpl", None)
     if not t or "draft" not in ctx.user_data:
-        return await say(update, "That draft has expired. Start a new campaign.", MAIN_KB, edit=True)
+        return await say(update, "That draft has expired. Start a new campaign.", main_kb(), edit=True)
     await say(update, "👍", edit=True)
     await use_template(update, ctx, *t, save=update.callback_query.data.endswith("1"))
 
@@ -1259,7 +1355,7 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             ctx.user_data["draft"] = {}
             waiting = "contacts"
         else:
-            return await say(update, "Tap ✉️ New campaign first, then send the file.", MAIN_KB)
+            return await say(update, "Tap ✉️ New campaign first, then send the file.", main_kb())
     allowed = {"contacts": set(mm.READERS), "template": {".txt"}, "importlog": {".csv"}}[waiting]
     if suffix not in allowed:
         return await say(update, f"I need one of: {', '.join(sorted(allowed))}")
@@ -1297,7 +1393,7 @@ async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 @authorised
 async def cmd_cancel(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ctx.user_data.clear()
-    await say(update, "Cancelled.\n\n" + menu_text(), MAIN_KB)
+    await say(update, "Cancelled.\n\n" + menu_text(), main_kb())
 
 
 @authorised
@@ -1318,13 +1414,13 @@ async def log_update(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 @authorised
 async def cmd_unknown(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    await say(update, "I don't know that command. Here's the menu:\n\n" + menu_text(), MAIN_KB)
+    await say(update, "I don't know that command. Here's the menu:\n\n" + menu_text(), main_kb())
 
 
 @authorised
 async def on_other(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await say(update, "I can read files (xlsx, csv, docx, pdf, txt, html) and text. Here's the menu:\n\n"
-              + menu_text(), MAIN_KB)
+              + menu_text(), main_kb())
 
 
 async def on_error(update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -1350,6 +1446,7 @@ def build_app(request=None, token: str | None = None) -> Application:
     app.add_handler(CommandHandler("start", cmd_start_or_pair))
     app.add_handler(CommandHandler("menu", cmd_start))
     app.add_handler(CommandHandler("help", cmd_help))
+    app.add_handler(CommandHandler("about", cmd_about))
     app.add_handler(CommandHandler("new", new_campaign))
     app.add_handler(CommandHandler("status", cmd_status))
     app.add_handler(CommandHandler("log", show_log))
@@ -1373,7 +1470,9 @@ async def set_commands(app: Application):
         BotCommand("start", "Main menu"), BotCommand("new", "New email campaign"),
         BotCommand("status", "Live status"), BotCommand("log", "Download the sent log"),
         BotCommand("accounts", "Sign in / switch account"), BotCommand("settings", "Speed, name, reply-to"),
-        BotCommand("cancel", "Cancel what you're doing"), BotCommand("help", "How it works")])
+        BotCommand("cancel", "Cancel what you're doing"), BotCommand("help", "What Mirage can do"),
+        BotCommand("about", "Version, dashboard link, where it runs")])
+    await setup_profile(app)
 
 
 # --------------------------------------------------------------------------

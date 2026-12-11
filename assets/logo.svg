@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Mirage logo">
+  <rect width="512" height="512" rx="112" fill="#2457c5"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="120" y="128" width="272" height="184" rx="22" stroke-width="26"/>
+    <path d="M124 146 L256 236 L388 146" stroke-width="26"/>
+    <path d="M136 362 q30 -20 60 0 t60 0 t60 0 t60 0" stroke-width="22"/>
+    <path d="M176 410 q26 -17 52 0 t52 0 t52 0" stroke-width="22" opacity="0.7"/>
+  </g>
+</svg>

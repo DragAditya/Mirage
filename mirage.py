@@ -16,6 +16,9 @@ Nothing is ever sent unless you pass --send (or --test-to) AND type SEND to conf
 
 from __future__ import annotations
 
+__version__ = "1.4.0"
+REPO_URL = "https://github.com/DragAditya/Mirage"
+
 import argparse
 import csv
 import html

@@ -1,6 +1,8 @@
-# Mirage
+<p align="center"><img src="assets/logo.svg" alt="Mirage logo" width="120"></p>
 
-Send personalised emails to a list of people, one at a time, from your phone, your terminal or a server.
+<h1 align="center">Mirage</h1>
+
+<p align="center">Send personalised emails to a list of people, one at a time, from Telegram, your terminal or a server.</p>
 
 Give Mirage a spreadsheet, a Word file, a PDF or just a pasted list. It finds every email address, fills each person's details into your template (`Hi {Company} team`), lets you preview every email and send a test to yourself, and then sends them slowly, with live progress. Anyone you've already emailed is skipped, so nobody gets the same mail twice.
 
@@ -8,6 +10,16 @@ Give Mirage a spreadsheet, a Word file, a PDF or just a pasted list. It finds ev
 [![Deploy to Koyeb](https://www.koyeb.com/static/images/deploy/button.svg)](https://app.koyeb.com/deploy?type=git&repository=github.com/DragAditya/Mirage&branch=main&name=mirage&builder=dockerfile&ports=8080;http;/)
 
 ---
+
+## Features
+
+- **Any contact file**: Excel, CSV, Word, PDF, text, HTML, or a pasted list. Duplicates and fake addresses are dropped.
+- **Personal emails**: `{Company}`, `{Website}`, `{email}` or any column from your file, filled in per person.
+- **Safe sending**: preview, test mail, one email at a time about 45 seconds apart, never the same person twice.
+- **Telegram control**: upload, preview, send, pause, resume and stop from your phone. Dashboard and About buttons built in.
+- **Many ways to send**: Sign in with Google (Gmail API, works on free hosts), Gmail, Outlook, Yahoo, Zoho or any SMTP with an app password, Brevo or SendGrid.
+- **Runs anywhere**: your PC, Manus, Render, Koyeb, Docker. Free hosts that wipe files keep everything in an encrypted backup in your Telegram chat.
+- **Private by design**: only your Telegram account can use the bot; passwords and codes are deleted from the chat and stored encrypted.
 
 ## How it works
 
@@ -105,7 +117,9 @@ Server helpers: `python app.py --set-token TOKEN` saves the bot token, `python a
 5. **Preview.** Page through every personalised email with ◀ ▶.
 6. **Test**, then **Send.** A live card shows progress, sent and failed counts, and the countdown to the next email, with **Pause**, **Resume** and **Stop**.
 
-Commands: `/start` `/new` `/status` `/log` `/accounts` `/settings` `/cancel` `/help`
+Commands: `/start` `/new` `/status` `/log` `/accounts` `/settings` `/about` `/cancel` `/help`
+
+The main menu also has a **🌐 Dashboard** button (when Mirage runs on a host with a public address, it finds the link by itself) and **ℹ️ About**, which shows the version, where it's running, the sending account and the GitHub link. On its first start the bot sets its own description and, if it has no profile photo yet, the Mirage logo.
 
 ### Sign in with Google: one-time setup
 
@@ -201,5 +215,6 @@ Email people you have a real reason to contact, keep the list small and personal
 | `deploy/mirage.service` | systemd service for always-on Linux machines (Manus, VPS) |
 | `mirage.py` | Engine: reads files, finds emails, fills templates, sends. Also the command-line tool |
 | `template.txt` | Your email template |
+| `assets/` | Logo (SVG, PNG) and the bot's profile photo |
 | `render.yaml`, `Dockerfile`, `Procfile` | Deployment settings for Render, Docker hosts and Procfile hosts |
 | `HOSTING.md` | Hosting guide and a prompt for AI agents |

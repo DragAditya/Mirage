@@ -18,6 +18,7 @@ import os
 import secrets
 import signal
 import time
+from pathlib import Path
 
 from aiohttp import web
 from telegram import Update
@@ -276,7 +277,7 @@ def page(title: str, body: str, script: bool = False) -> web.Response:
     js = '<script src="/app.js" defer></script>' if script else ""
     return web.Response(text=f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>
-<link rel="stylesheet" href="/app.css">{js}</head><body><main>{body}</main></body></html>""",
+<link rel="icon" href="/logo.svg" type="image/svg+xml"><link rel="stylesheet" href="/app.css">{js}</head><body><main>{body}</main></body></html>""",
                         content_type="text/html")
 
 
@@ -291,7 +292,7 @@ def setup_page(error: str = "") -> web.Response:
 <input id="token" name="token" type="password" autocomplete="off" required placeholder="123456789:AA...">
 <p class="muted">Create a bot with @BotFather in Telegram and paste its token.</p>"""
     return page("Set up Mirage", f"""
-<h1>Set up Mirage</h1>
+<div class="row"><img src="/logo.svg" alt="" width="44" height="44"><h1>Set up Mirage</h1></div>
 <p class="muted">First run. This page works once: after setup it asks for your password.</p>
 <div class="card"><form method="post" action="/setup">
 {f'<p class="err">{e(error)}</p>' if error else ''}
@@ -309,7 +310,7 @@ def setup_page(error: str = "") -> web.Response:
 
 def login_page(error: str = "") -> web.Response:
     return page("Sign in", f"""
-<h1>Mirage</h1><div class="card"><form method="post" action="/login">
+<div class="row"><img src="/logo.svg" alt="" width="44" height="44"><h1>Mirage</h1></div><div class="card"><form method="post" action="/login">
 {f'<p class="err">{e(error)}</p>' if error else ''}
 <label for="pw">Password</label><input id="pw" name="password" type="password" required autofocus
 autocomplete="current-password"><p style="margin-top:16px"><button type="submit">Sign in</button></p></form></div>""")
@@ -341,8 +342,8 @@ def dashboard(msg: str = "", error: str = "") -> web.Response:
                       "<p class=\"muted\">The first account to send this becomes the owner.</p>")
     status = "ok" if RUNNER.mode in ("webhook", "polling") else "bad"
     return page("Mirage", f"""
-<div class="row" style="justify-content:space-between"><div><h1>Mirage</h1>
-<p class="muted">Control it from Telegram. This page shows what it's doing.</p></div>
+<div class="row" style="justify-content:space-between"><div class="row"><img src="/logo.svg" alt="" width="44" height="44"><div><h1>Mirage</h1>
+<p class="muted">Control it from Telegram. This page shows what it's doing.</p></div></div>
 <form method="post" action="/logout"><button class="ghost">Sign out</button></form></div>
 {f'<p class="card" style="color:var(--ok)">{e(msg)}</p>' if msg else ''}
 {f'<p class="card err">{e(error)}</p>' if error else ''}
@@ -520,6 +521,16 @@ async def h_css(req):
     return web.Response(text=CSS, content_type="text/css")
 
 
+LOGO = Path(__file__).resolve().parent / "assets" / "logo.svg"
+
+
+async def h_logo(req):
+    if not LOGO.exists():
+        raise web.HTTPNotFound()
+    return web.Response(body=LOGO.read_bytes(), content_type="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
 async def h_js(req):
     return web.Response(text=JS, content_type="application/javascript")
 
@@ -530,7 +541,7 @@ def make_app() -> web.Application:
         web.get("/", h_index), web.post("/setup", h_setup), web.post("/login", h_login),
         web.post("/logout", h_logout), web.post("/token", h_token), web.post("/owners/reset", h_owners_reset),
         web.get("/api/status", h_status), web.get("/log.csv", h_log), web.post("/tg/{path}", h_webhook),
-        web.get("/health", h_health), web.get("/app.css", h_css), web.get("/app.js", h_js),
+        web.get("/health", h_health), web.get("/app.css", h_css), web.get("/app.js", h_js), web.get("/logo.svg", h_logo),
     ])
     return app
 
