@@ -29,7 +29,7 @@ STATE = {"last_hash": "", "msg_id": None, "last_time": 0.0, "note": ""}
 
 
 def enabled() -> bool:
-    flag = os.environ.get("TELEGRAM_BACKUP", "auto").lower()
+    flag = (os.environ.get("TELEGRAM_BACKUP") or bot.CONFIG.get("telegram_backup") or "auto").lower()
     if flag in ("0", "false", "no", "off"):
         return False
     wanted = flag in ("1", "true", "yes", "on") or bot.FREE_PLAN or bool(os.environ.get("RENDER"))

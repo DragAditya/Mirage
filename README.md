@@ -220,6 +220,26 @@ Options: `--attach file.pdf`, `--exclude donotmail.txt`, `--only-domain ambak.co
 - Passwords and API keys are stored encrypted (bot) or in Windows Credential Manager or the macOS Keychain (terminal app). They're never printed or logged.
 - Uploaded files are read in a temporary folder and deleted straight away.
 
+## Web dashboard
+
+Open your app's address (or http://localhost:8080 on your PC) and sign in. Everything the bot does, plus the settings that would otherwise need environment variables:
+
+| Page | What you can do |
+| --- | --- |
+| Overview | Live campaign with Pause, Resume and Stop; sent today, this week and in total; bot status and safety nets |
+| Campaign | Drop a file or paste contacts, untick people, choose or write the email, page through every email, send a test, send |
+| Template | Edit subject and body, click to insert placeholders, live preview with your signature and opt-out line |
+| Email accounts | Sign in with Google, add an app password or a Brevo / SendGrid key, switch, test, remove |
+| Settings | Gap, max per campaign, daily limit, name, reply-to, signature, opt-out line, test address |
+| Telegram | Bot status and token, restart, people allowed to use the bot (add by ID, remove), pairing code |
+| Sent log | Search, download, import, and "forget" an address so it can be emailed again |
+| Environment | Every setting with where its value comes from (host, saved in Mirage, default); edit public address, backup and Render service ID |
+| Security & backup | Change password, sign out other devices, back up to Telegram, download or restore an encrypted backup |
+
+**Render sync.** On Render, add a Render API key on the Environment page. Mirage then writes `ALLOWED_USER_IDS`, your bot token and your email sign-in into the service's environment variables, automatically whenever someone pairs or you sign in. Render applies them from the next deploy or restart.
+
+The dashboard follows your system's light or dark mode, uses its own copy of the Inter font, and loads nothing from other sites.
+
 ## Use it responsibly
 
 Email people you have a real reason to contact, keep the list small and personal, and stop when someone asks you to. Bulk unsolicited email breaks most providers' terms and anti-spam laws in many countries, and gets your account blocked.
@@ -243,7 +263,10 @@ Email people you have a real reason to contact, keep the list small and personal
 | --- | --- |
 | `app.py` | Start here. Interactive app with the Telegram bot built in; `--server` for hosting |
 | `bot.py` | Telegram bot screens and logic |
-| `web.py` | Web dashboard, webhook and bot runner |
+| `web.py` | Web server: sign-in, webhook, bot runner |
+| `dashboard.py` | The dashboard's API |
+| `render_sync.py` | Writes settings into Render's environment variables |
+| `assets/app.js`, `assets/app.css` | The dashboard itself |
 | `backup.py` | Encrypted backup to your Telegram chat, for hosts that wipe files |
 | `deploy/mirage.service` | systemd service for always-on Linux machines (Manus, VPS) |
 | `mirage.py` | Engine: reads files, finds emails, fills templates, sends. Also the command-line tool |

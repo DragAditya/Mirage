@@ -462,9 +462,13 @@ async def cmd_start_or_pair(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if code and _secrets.compare_digest(code, PAIR["code"]):
             CONFIG["owners"] = sorted(set(CONFIG.get("owners", [])) | {user.id})
             new_pair_code()  # the used code stops working
+            import render_sync
+            render_sync.push_soon(["ALLOWED_USER_IDS"])
             log.info("Paired owner %s", user.id)
             extra = ""
-            if (FREE_PLAN or os.environ.get("RENDER")) and not os.environ.get("ALLOWED_USER_IDS"):
+            import render_sync as _rs
+            if (FREE_PLAN or os.environ.get("RENDER")) and not os.environ.get("ALLOWED_USER_IDS") \
+                    and not (_rs.available() and _rs.auto()):
                 extra = (f"\n\n⚠️ This host forgets files when it restarts. So I always remember you, add this "
                          f"in your host's Environment settings:\n<code>ALLOWED_USER_IDS</code> = <code>{user.id}</code>")
             await update.effective_chat.send_message("✅ Paired. This bot now answers only you." + extra,
@@ -798,6 +802,8 @@ async def google_got_code(update: Update, ctx, text: str):
         STORE.secrets.pop(acc["id"], None)
         return await note.edit_text(f"❌ {esc(err)}", parse_mode=ParseMode.HTML, reply_markup=main_kb())
     STORE.add(acc, secret)
+    import render_sync
+    render_sync.push_soon(["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REFRESH_TOKEN", "FROM_EMAIL"])
     ctx.user_data.pop("google", None)
     ctx.user_data.pop("await", None)
     rows = [[("📧 Send a test mail now", "new")]]
@@ -1095,16 +1101,28 @@ def progress_kb(c: dict):
     return kb([("📋 Sent log", "log"), ("⬅️ Menu", "menu")])
 
 
-async def run_campaign(app: Application, chat_id: int, acc: dict, jobs: list):
+async def run_campaign(app: Application | None, chat_id: int | None, acc: dict, jobs: list, source: str = "telegram"):
+    """Send the emails. With no app/chat (started from the dashboard while the bot is off) it just sends."""
     c = CAMPAIGN
     c.update(total=len(jobs), ok=0, fail=0, state="running", started=time.time(), recent=[], note="Connecting...",
-             resume=asyncio.Event(), stop=False, chat_id=chat_id)
+             resume=asyncio.Event(), stop=False, chat_id=chat_id, source=source,
+             recent_plain=[], account=acc_label(acc))
     c["resume"].set()
-    msg = await app.bot.send_message(chat_id, progress_text(c), parse_mode=ParseMode.HTML, reply_markup=progress_kb(c))
-    c["msg_id"] = msg.message_id
+    tg = app is not None and chat_id is not None
+    c["msg_id"] = None
+    if tg:
+        try:
+            msg = await app.bot.send_message(chat_id, progress_text(c), parse_mode=ParseMode.HTML,
+                                             reply_markup=progress_kb(c))
+            c["msg_id"] = msg.message_id
+        except Exception as ex:
+            log.info("No progress card in Telegram: %s", ex)
+            tg = False
     last_edit = [0.0]
 
     async def refresh(force=False):
+        if not tg:
+            return
         if not force and time.time() - last_edit[0] < 3:
             return
         last_edit[0] = time.time()
@@ -1140,6 +1158,7 @@ async def run_campaign(app: Application, chat_id: int, acc: dict, jobs: list):
                 c["ok"] += 1
                 today += 1
                 c["recent"].append(f"✅ {esc(r.email)}")
+                c["recent_plain"].append({"email": r.email, "ok": True, "detail": ""})
                 status, detail = "sent", ""
             except smtplib.SMTPAuthenticationError:
                 c["state"], c["note"] = "error", "The login was rejected. Sign in again under Accounts."
@@ -1150,6 +1169,7 @@ async def run_campaign(app: Application, chat_id: int, acc: dict, jobs: list):
                 c["fail"] += 1
                 detail = f"{type(ex).__name__}: {ex}"[:200]
                 c["recent"].append(f"❌ {esc(r.email)} · {esc(detail[:60])}")
+                c["recent_plain"].append({"email": r.email, "ok": False, "detail": detail[:120]})
                 status = "failed"
             mm.log_row(LOG, {"time": datetime.now().isoformat(timespec="seconds"), "email": r.email,
                              "company": company, "subject": subj, "status": status, "detail": detail})
@@ -1172,7 +1192,7 @@ async def run_campaign(app: Application, chat_id: int, acc: dict, jobs: list):
     finally:
         sender.close()
         await refresh(force=True)
-        if LOG.exists() and STORE.state.get("log_after", True):
+        if tg and LOG.exists() and STORE.state.get("log_after", True):
             await app.bot.send_document(chat_id, LOG.open("rb"), filename="sent_log.csv",
                                         caption=f"Campaign over: {c['ok']} sent, {c['fail']} failed."
                                         + ("\nKeep this file: on a free server the log is lost when it restarts. "
